@@ -1,0 +1,32 @@
+{
+  "name": "metakhnen",
+  "version": "0.1.0",
+  "description": "משחק תכנון עירוני למובייל",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host",
+    "test": "vitest run",
+    "icons": "node scripts/icons.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/binyaminf-UP/metakhnen.git"
+  },
+  "bugs": {
+    "url": "https://github.com/binyaminf-UP/metakhnen/issues"
+  },
+  "homepage": "https://github.com/binyaminf-UP/metakhnen#readme",
+  "dependencies": {
+    "@fontsource/rubik": "^5.3.0"
+  },
+  "devDependencies": {
+    "sharp": "^0.35.5",
+    "typescript": "^7.0.2",
+    "vite": "^7.3.7",
+    "vite-plugin-pwa": "^2.0.0",
+    "vitest": "^5.0.4"
+  },
+  "private": true,
+  "type": "module"
+}
