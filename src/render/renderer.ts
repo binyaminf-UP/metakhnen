@@ -1,4 +1,4 @@
-import { BUILDING_BY_ID, ROADS, type RoadType } from '../config/balance';
+import { BUILDING_BY_ID, GRID, ROADS, type RoadType } from '../config/balance';
 import type { Vec } from '../game/geom';
 import { nodeMap } from '../game/roads';
 import { functional, walkabilityGrid } from '../game/sim';
@@ -9,7 +9,8 @@ import type { Traffic } from './traffic';
 export const COLORS = {
   bg: '#E9E4D8',
   ground: '#F4F1EA',
-  grid: 'rgba(0,0,0,0.035)',
+  grid: 'rgba(0,0,0,0.045)',
+  gridMajor: 'rgba(0,0,0,0.08)',
   border: '#D6CFBF',
   tree: '#6BAF5B',
   ok: '#2E8B57',
@@ -86,15 +87,21 @@ export class Renderer {
 
   private drawGrid(w: World) {
     const { ctx, cam } = this;
-    const step = cam.scale > 0.5 ? 50 : cam.scale > 0.15 ? 250 : 500;
-    ctx.strokeStyle = COLORS.grid;
-    ctx.lineWidth = 1 / cam.scale;
-    ctx.beginPath();
-    for (let v = 0; v <= w.mapSize; v += step) {
-      ctx.moveTo(v, 0); ctx.lineTo(v, w.mapSize);
-      ctx.moveTo(0, v); ctx.lineTo(w.mapSize, v);
-    }
-    ctx.stroke();
+    const lines = (step: number, color: string) => {
+      // רק הקווים שבתחום המסך
+      const tl = cam.toWorld({ x: 0, y: 0 }), br = cam.toWorld({ x: cam.w, y: cam.h });
+      const x0 = Math.max(0, Math.floor(tl.x / step) * step), x1 = Math.min(w.mapSize, br.x);
+      const y0 = Math.max(0, Math.floor(tl.y / step) * step), y1 = Math.min(w.mapSize, br.y);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1 / cam.scale;
+      ctx.beginPath();
+      for (let v = x0; v <= x1; v += step) { ctx.moveTo(v, Math.max(0, tl.y)); ctx.lineTo(v, y1); }
+      for (let v = y0; v <= y1; v += step) { ctx.moveTo(Math.max(0, tl.x), v); ctx.lineTo(x1, v); }
+      ctx.stroke();
+    };
+    if (cam.scale > 0.45) lines(GRID, COLORS.grid);
+    if (cam.scale > 0.12) lines(GRID * 5, COLORS.gridMajor);
+    else lines(GRID * 25, COLORS.gridMajor);
     ctx.strokeStyle = COLORS.border;
     ctx.lineWidth = 4 / cam.scale;
     ctx.strokeRect(0, 0, w.mapSize, w.mapSize);
@@ -155,7 +162,7 @@ export class Renderer {
     ctx.save();
     ctx.translate(b.x, b.y);
     ctx.rotate(b.rot);
-    const w = def.w, h = def.h, r = Math.min(3, w / 6);
+    const w = def.w - 3, h = def.h - 3, r = Math.min(3, w / 6); // רווח קטן בין מבנים שכנים
     const working = functional(b) && b.open;
 
     if (overlay === 'utilities' && def.cat !== 'park') {

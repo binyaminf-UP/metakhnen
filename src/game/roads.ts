@@ -1,4 +1,5 @@
-import { ROADS, type RoadType } from '../config/balance';
+import { GRID, ROADS, type RoadType } from '../config/balance';
+import { cellCenterPt } from './grid';
 import { dist, projectOnSegment, segIntersect, segmentOBB, obbOverlap, type Vec } from './geom';
 import { buildingOBB, newId, type RoadEdge, type RoadNode, type World } from './world';
 
@@ -20,33 +21,43 @@ export function edgeLength(w: World, e: RoadEdge, nodes = nodeMap(w)) {
   return dist(a, b);
 }
 
-/** Snap a point to an existing node, else to the nearest point on an edge, within `tol` meters. */
-export function findSnap(w: World, p: Vec, tol: number): Snap {
-  let best: Snap = { kind: 'free', x: p.x, y: p.y };
-  let bestD = tol;
-  for (const n of w.nodes) {
-    const d = dist(n, p);
-    if (d < bestD) { bestD = d; best = { kind: 'node', node: n, x: n.x, y: n.y }; }
-  }
-  if (best.kind === 'node') return best;
+/**
+ * Snap a point to the nearest cell center, reporting whether a node or a road
+ * is already there. When `tol` (meters) is given and the cell is empty, a nearby
+ * node or road within `tol` is preferred, so near misses still connect.
+ */
+export function findSnap(w: World, p: Vec, tol = 0): Snap {
+  const c = cellCenterPt(p);
+  const at = (q: Vec): Snap | null => {
+    for (const n of w.nodes) if (Math.abs(n.x - q.x) < 0.5 && Math.abs(n.y - q.y) < 0.5) return { kind: 'node', node: n, x: n.x, y: n.y };
+    for (const e of w.edges) {
+      const [a, b] = edgeEnds(w, e, nodes);
+      if (projectOnSegment(q, a, b).d < 0.5) return { kind: 'edge', edge: e, x: q.x, y: q.y };
+    }
+    return null;
+  };
   const nodes = nodeMap(w);
-  bestD = tol;
-  for (const e of w.edges) {
-    const [a, b] = edgeEnds(w, e, nodes);
-    const pr = projectOnSegment(p, a, b);
-    if (pr.d < bestD) { bestD = pr.d; best = { kind: 'edge', edge: e, x: pr.x, y: pr.y }; }
+  const exact = at(c);
+  if (exact) return exact;
+  if (tol > 0) {
+    let best: RoadNode | null = null, bestD = tol;
+    for (const n of w.nodes) { const d = dist(n, p); if (d <= bestD) { bestD = d; best = n; } }
+    if (best) return { kind: 'node', node: best, x: best.x, y: best.y };
+    let bestE: Snap | null = null; bestD = tol;
+    for (const e of w.edges) {
+      const [a, b] = edgeEnds(w, e, nodes);
+      const pr = projectOnSegment(p, a, b);
+      if (pr.d > bestD) continue;
+      // הנקודה על הקטע, מעוגלת למרכז משבצת שנמצא עליו
+      const len = dist(a, b);
+      const step = Math.max(Math.abs(b.x - a.x), Math.abs(b.y - a.y)) / GRID || 1;
+      const t = Math.round(pr.t * step) / step;
+      const q = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+      if (len > 0) { bestD = pr.d; bestE = { kind: 'edge', edge: e, x: q.x, y: q.y }; }
+    }
+    if (bestE) return bestE;
   }
-  return best;
-}
-
-/** Snap the free end of a road being drawn to multiples of 15° from the start, when close. */
-export function angleSnap(start: Vec, p: Vec, tolDeg = 4): Vec {
-  const ang = Math.atan2(p.y - start.y, p.x - start.x);
-  const step = Math.PI / 12;
-  const snapped = Math.round(ang / step) * step;
-  if (Math.abs(snapped - ang) > (tolDeg * Math.PI) / 180) return p;
-  const len = dist(start, p);
-  return { x: start.x + Math.cos(snapped) * len, y: start.y + Math.sin(snapped) * len };
+  return { kind: 'free', x: c.x, y: c.y };
 }
 
 function splitEdge(w: World, e: RoadEdge, p: Vec): RoadNode {

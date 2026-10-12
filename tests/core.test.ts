@@ -5,7 +5,8 @@ import { obbOverlap, segIntersect, segToOBBDist } from '../src/game/geom';
 import { History } from '../src/game/history';
 import { addRoad, findSnap, planRoad } from '../src/game/roads';
 import { monthlyTick, recomputeStructure } from '../src/game/sim';
-import { createWorld, population, type World } from '../src/game/world';
+import { alignPlacement, dirSnap } from '../src/game/grid';
+import { createWorld, migrateWorld, population, type World } from '../src/game/world';
 
 function emptyWorld(): World {
   const w = createWorld(50_000_000);
@@ -38,10 +39,12 @@ describe('roads', () => {
   });
   it('snapping onto an edge splits it', () => {
     const w = emptyWorld();
-    addRoad(w, free(0, 500), free(1000, 500), 'street');
-    const s = findSnap(w, { x: 400, y: 505 }, 20);
+    // הרחוב עובר במרכזי משבצות: y=510
+    addRoad(w, free(10, 510), free(990, 510), 'street');
+    const s = findSnap(w, { x: 405, y: 505 });
     expect(s.kind).toBe('edge');
-    addRoad(w, s, free(400, 900), 'street');
+    expect([s.x, s.y]).toEqual([410, 510]);
+    addRoad(w, s, free(410, 910), 'street');
     expect(w.edges.length).toBe(3);
   });
   it('blocks roads through buildings and over budget', () => {
@@ -108,5 +111,50 @@ describe('simulation', () => {
     h.undo(w);
     expect(w.buildings.length).toBe(0);
     expect(w.budget).toBe(50_000_000);
+  });
+});
+
+describe('grid', () => {
+  it('roads are limited to 8 directions in whole cells', () => {
+    expect(dirSnap({ x: 10, y: 10 }, { x: 95, y: 18 })).toEqual({ x: 90, y: 10 });
+    expect(dirSnap({ x: 10, y: 10 }, { x: 75, y: 70 })).toEqual({ x: 70, y: 70 });
+    expect(dirSnap({ x: 10, y: 10 }, { x: 12, y: -95 })).toEqual({ x: 10, y: -90 });
+  });
+  it('buildings align to grid lines at right angles', () => {
+    const p = alignPlacement({ kind: 'apt4', x: 103, y: 51, rot: 0.2 }); // 1×2 משבצות
+    expect(p.rot).toBe(0);
+    expect([p.x, p.y]).toEqual([110, 60]);
+    const q = alignPlacement({ kind: 'apt4', x: 103, y: 51, rot: 1.5 });
+    expect([q.x, q.y]).toEqual([100, 50]);
+  });
+  it('migrates free-placement saves to the grid', () => {
+    const v1: any = {
+      saveVersion: 1, mapSize: 3000, nextId: 10, budget: 1000, unlimited: false, day: 0, lastIncome: 0, lastExpense: 0, history: [],
+      nodes: [{ id: 1, x: 3, y: 503 }, { id: 2, x: 500, y: 498 }, { id: 3, x: 6, y: 507 }],
+      edges: [{ id: 4, a: 1, b: 2, type: 'street' }, { id: 5, a: 3, b: 2, type: 'street' }],
+      buildings: [
+        { id: 6, kind: 'house', x: 100, y: 480, rot: 0.1, occupied: 0, jobsFilled: 0, open: true, lowMonths: 0, access: false, powered: false, watered: false, attract: 0, customers: 0 },
+        { id: 7, kind: 'house', x: 104, y: 482, rot: 0, occupied: 0, jobsFilled: 0, open: true, lowMonths: 0, access: false, powered: false, watered: false, attract: 0, customers: 0 },
+      ],
+    };
+    const w = migrateWorld(v1);
+    expect(w.saveVersion).toBe(2);
+    expect(w.nodes.length).toBe(2); // שני צמתים התמזגו
+    expect(w.edges.length).toBe(1); // קטע כפול הוסר
+    expect(w.buildings.length).toBe(1); // מבנה חופף הוסר
+    expect(w.budget).toBe(1000 + BUILDING_BY_ID.house.cost);
+  });
+});
+
+describe('road snapping', () => {
+  it('a near miss connects to the nearby road end', () => {
+    const w = emptyWorld();
+    addRoad(w, free(110, 110), free(510, 110), 'street');
+    const s = findSnap(w, { x: 528, y: 112 }, 21); // משבצת אחת אחרי הקצה
+    expect(s.kind).toBe('node');
+    expect([s.x, s.y]).toEqual([510, 110]);
+    const e = findSnap(w, { x: 300, y: 125 }, 21);
+    expect(e.kind).toBe('edge');
+    expect([e.x, e.y]).toEqual([310, 110]);
   });
 });

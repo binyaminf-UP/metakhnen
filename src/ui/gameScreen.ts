@@ -1,8 +1,9 @@
-import { BALANCE, BUILDINGS, BUILDING_BY_ID, ROADS, type Category, type RoadType } from '../config/balance';
+import { BALANCE, BUILDINGS, BUILDING_BY_ID, GRID, ROADS, type Category, type RoadType } from '../config/balance';
 import { addBuilding, checkPlacement, pickBuilding, removeBuilding, type Placement, type PlacementCheck } from '../game/buildings';
 import { obbOverlap, pointInOBB, projectOnSegment, segmentOBB, type Vec } from '../game/geom';
+import { alignPlacement, dirSnap } from '../game/grid';
 import { History } from '../game/history';
-import { addRoad, angleSnap, edgeEnds, edgeLength, findSnap, nodeMap, pickEdge, planRoad, removeEdge, type Snap } from '../game/roads';
+import { addRoad, edgeEnds, edgeLength, findSnap, nodeMap, pickEdge, planRoad, removeEdge, type Snap } from '../game/roads';
 import { advance, functional, recomputeStructure, type MonthReport } from '../game/sim';
 import { buildingOBB, dateOf, population, type World } from '../game/world';
 import { Gestures } from '../input/gestures';
@@ -34,8 +35,6 @@ const OVERLAYS: { id: Overlay; name: string }[] = [
   { id: 'utilities', name: 'חשמל ומים' },
 ];
 
-const SNAP_PX = 22;
-const FRONT_SETBACK = ROADS.avenue.width / 2 + 3; // מרחק חזית המבנה מציר הדרך
 
 export class GameScreen {
   private root: HTMLElement;
@@ -82,7 +81,7 @@ export class GameScreen {
     this.root.append(this.canvas);
     host.replaceChildren(this.root);
     if (camera) Object.assign(this.cam, camera);
-    else { this.cam.x = world.mapSize / 2 + 120; this.cam.y = world.mapSize / 2; this.cam.scale = 0.9; }
+    else { this.cam.x = world.mapSize / 2 + 120; this.cam.y = world.mapSize / 2; this.cam.scale = 1.6; }
 
     this.renderer = new Renderer(this.canvas, this.cam);
     this.buildHud();
@@ -209,7 +208,8 @@ export class GameScreen {
   }
 
   // ---------------------------------------------------------------- כלים
-  private snapTol() { return SNAP_PX / this.cam.scale; }
+  /** Near-miss tolerance for connecting roads: at least one cell, and at least ~22px on screen. */
+  private snapTol() { return Math.max(GRID * 1.05, 22 / this.cam.scale); }
 
   private setTool(t: Tool) {
     this.tool = t;
@@ -231,32 +231,32 @@ export class GameScreen {
   }
 
   /**
-   * Align the ghost to a nearby road: front facing the road, set back from its axis.
-   * Among nearby roads, prefers the closest one where the building actually fits.
+   * Places the ghost on the grid. Near a straight (horizontal/vertical) road, the
+   * building moves to the cells beside it and turns its front to the road; among
+   * nearby roads, the closest one where it actually fits wins.
    */
   private autoSnapGhost() {
     const g = this.ghost;
     if (!g) return;
     const def = BUILDING_BY_ID[g.kind];
     const nodes = nodeMap(this.world);
-    const reach = def.h / 2 + FRONT_SETBACK + 30;
+    const reach = def.h + GRID * 1.5;
     const cands: { e: number; d: number; p: Placement }[] = [];
     for (const e of this.world.edges) {
       const [a, b] = edgeEnds(this.world, e, nodes);
+      if (Math.abs(a.x - b.x) > 0.5 && Math.abs(a.y - b.y) > 0.5) continue; // דרך אלכסונית
       const pr = projectOnSegment(g, a, b);
       if (pr.d >= reach) continue;
       const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
-      // הזזה לאורך הקטע כך שהמבנה לא יבלוט מעבר לקצוות (אם הקטע ארוך מספיק)
-      const m = Math.min(0.5, (def.w / 2 + 2) / len);
-      const t = Math.max(m, Math.min(1 - m, pr.t));
-      const px = a.x + (b.x - a.x) * t, py = a.y + (b.y - a.y) * t;
       const n = { x: -(b.y - a.y) / len, y: (b.x - a.x) / len };
       const side = (g.x - pr.x) * n.x + (g.y - pr.y) * n.y >= 0 ? 1 : -1;
       const toRoad = { x: -n.x * side, y: -n.y * side };
-      const off = FRONT_SETBACK + def.h / 2;
-      cands.push({ e: e.id, d: pr.d, p: { kind: g.kind, rot: Math.atan2(-toRoad.x, toRoad.y), x: px + n.x * side * off, y: py + n.y * side * off } });
+      const off = GRID / 2 + def.h / 2;
+      const p = alignPlacement({ kind: g.kind, rot: Math.atan2(-toRoad.x, toRoad.y), x: pr.x + n.x * side * off, y: pr.y + n.y * side * off });
+      cands.push({ e: e.id, d: pr.d, p });
     }
     cands.sort((p, q) => p.d - q.d);
+    alignPlacement(g);
     let pick = cands.find((c) => checkPlacement(this.world, c.p).valid);
     // אין מקום מתאים לאורך דרך: השאר במקום החופשי אם הוא תקין, אחרת הצג את ההצמדה הקרובה
     if (!pick && cands.length && !checkPlacement(this.world, g).valid) pick = cands[0];
@@ -274,7 +274,7 @@ export class GameScreen {
     this.applyChange(`בניית ${def.name}`, -check.cost, () => addBuilding(this.world, g));
     navigator.vibrate?.(15);
     // הזזת הסקיצה למגרש הבא לאורך הרחוב
-    const step = def.w + 4;
+    const step = def.w;
     const next = { ...g, x: g.x + Math.cos(g.rot) * step, y: g.y + Math.sin(g.rot) * step };
     this.ghost = next;
     if (this.ghostSnapEdge !== null) this.autoSnapGhost();
@@ -285,13 +285,13 @@ export class GameScreen {
   private rotateGhost(deg: number) {
     if (!this.ghost) return;
     this.ghost.rot += (deg * Math.PI) / 180;
+    alignPlacement(this.ghost);
     this.ghostCheck = checkPlacement(this.world, this.ghost);
     this.renderPanels();
   }
 
   private planFor(start: Snap, endWorld: Vec, type: RoadType) {
-    let end = findSnap(this.world, endWorld, this.snapTol());
-    if (end.kind === 'free') { const p = angleSnap(start, endWorld); end = { kind: 'free', x: p.x, y: p.y }; }
+    const end = findSnap(this.world, dirSnap(start, endWorld), this.snapTol());
     return { end, plan: planRoad(this.world, start, end, type) };
   }
 
@@ -354,7 +354,7 @@ export class GameScreen {
       }
       const { end } = this.planFor(this.roadStart, w, t.type);
       if (this.commitRoad(this.roadStart, end, t.type)) {
-        this.roadStart = findSnap(this.world, end, 1);
+        this.roadStart = findSnap(this.world, end);
         this.ghostRoad = { a: end, b: end, type: t.type, valid: true, label: 'המשך, או "סיים קו"' };
       }
       return;
@@ -541,7 +541,7 @@ export class GameScreen {
       d.append(el('button', { class: 'item' + (on ? ' on' : ''), onclick: () => this.chooseBuilding(b.id) },
         el('div', { class: 'sw', style: { background: b.color } }),
         el('b', {}, b.name),
-        el('span', {}, money(b.cost, true)),
+        el('span', {}, money(b.cost, true), ` · \u2066${b.cw}×${b.ch}\u2069`),
         sub ? el('span', { style: { display: 'block' } }, sub) : null));
     }
     return d;
@@ -556,8 +556,7 @@ export class GameScreen {
       : el('div', { class: 'msg' }, el('b', {}, def.name), ' · ', money(def.cost, true));
     return el('div', { class: 'confirm' },
       msg,
-      el('button', { class: 'btn', 'aria-label': 'סובב', onclick: () => this.rotateGhost(90) }, '↻ 90°'),
-      el('button', { class: 'btn', 'aria-label': 'סובב מעט', onclick: () => this.rotateGhost(15) }, '15°'),
+      el('button', { class: 'btn', 'aria-label': 'סובב', onclick: () => this.rotateGhost(90) }, '↻ סובב'),
       el('button', { class: 'btn', onclick: () => { this.openCat = null; this.setTool({ kind: 'none' }); } }, '✕'),
       el('button', { class: 'btn primary', disabled: !(c?.valid), onclick: () => this.confirmBuild() }, 'בנה'),
     );

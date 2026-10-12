@@ -7,12 +7,17 @@ export type ServiceKey =
   | 'park' | 'community' | 'religion' | 'police';
 export type RoadType = 'street' | 'avenue';
 
+/** גודל משבצת בגריד (מטר). מבנים תופסים משבצות שלמות, ודרכים עוברות במרכזי משבצות. */
+export const GRID = 20;
+
 export interface BuildingDef {
   id: string;
   name: string;
   cat: Category;
-  w: number; // רוחב (מטר)
-  h: number; // עומק (מטר)
+  cw: number; // רוחב במשבצות (לאורך החזית)
+  ch: number; // עומק במשבצות
+  w: number; // רוחב במטרים (נגזר)
+  h: number; // עומק במטרים (נגזר)
   cost: number;
   upkeep: number; // לחודש
   units?: number; // יח"ד
@@ -28,38 +33,40 @@ export interface BuildingDef {
   glyph: string; // אות קצרה שמוצגת על המבנה בזום קרוב
 }
 
-export const BUILDINGS: BuildingDef[] = [
+const RAW: Omit<BuildingDef, 'w' | 'h'>[] = [
   // מגורים
-  { id: 'house', name: 'צמוד קרקע', cat: 'residential', w: 16, h: 14, cost: 60_000, upkeep: 150, units: 2, color: '#F6D55C', glyph: 'צ' },
-  { id: 'apt4', name: 'בניין 4 קומות', cat: 'residential', w: 24, h: 18, cost: 380_000, upkeep: 1_200, units: 16, color: '#F2B33D', glyph: '4' },
-  { id: 'apt8', name: 'בניין 8 קומות', cat: 'residential', w: 28, h: 22, cost: 1_000_000, upkeep: 3_500, units: 40, color: '#E8862A', glyph: '8' },
-  { id: 'mixed', name: 'מגורים מעל מסחר', cat: 'residential', w: 26, h: 18, cost: 520_000, upkeep: 1_800, units: 12, jobs: 6, taxPerJob: 500, shop: { radius: 350, needResidents: 120 }, service: { key: 'shop', radius: 350 }, color: '#F2B33D', accent: '#E35D7A', glyph: 'מ' },
+  { id: 'house', name: 'צמוד קרקע', cat: 'residential', cw: 1, ch: 1, cost: 60_000, upkeep: 150, units: 2, color: '#F6D55C', glyph: 'צ' },
+  { id: 'apt4', name: 'בניין 4 קומות', cat: 'residential', cw: 1, ch: 2, cost: 380_000, upkeep: 1_200, units: 16, color: '#F2B33D', glyph: '4' },
+  { id: 'apt8', name: 'בניין 8 קומות', cat: 'residential', cw: 2, ch: 2, cost: 1_000_000, upkeep: 3_500, units: 40, color: '#E8862A', glyph: '8' },
+  { id: 'mixed', name: 'מגורים מעל מסחר', cat: 'residential', cw: 2, ch: 1, cost: 520_000, upkeep: 1_800, units: 12, jobs: 6, taxPerJob: 500, shop: { radius: 350, needResidents: 120 }, service: { key: 'shop', radius: 350 }, color: '#F2B33D', accent: '#E35D7A', glyph: 'מ' },
 
   // מסחר ותעסוקה
-  { id: 'grocery', name: 'מכולת', cat: 'commercial', w: 14, h: 12, cost: 120_000, upkeep: 400, jobs: 4, taxPerJob: 650, shop: { radius: 400, needResidents: 150 }, service: { key: 'shop', radius: 400 }, color: '#E35D7A', glyph: 'מ' },
-  { id: 'mall', name: 'מרכז מסחרי', cat: 'commercial', w: 60, h: 40, cost: 2_500_000, upkeep: 8_000, jobs: 80, taxPerJob: 700, shop: { radius: 1_200, needResidents: 3_000 }, service: { key: 'shop', radius: 600 }, color: '#C93C5E', glyph: 'ק' },
-  { id: 'office', name: 'בניין משרדים', cat: 'commercial', w: 30, h: 24, cost: 1_500_000, upkeep: 5_000, jobs: 120, taxPerJob: 260, color: '#B39DDB', glyph: 'ע' },
-  { id: 'industry', name: 'אזור תעשייה', cat: 'commercial', w: 70, h: 50, cost: 2_000_000, upkeep: 6_000, jobs: 200, taxPerJob: 320, noise: 260, color: '#6A4C93', glyph: 'ת' },
+  { id: 'grocery', name: 'מכולת', cat: 'commercial', cw: 1, ch: 1, cost: 120_000, upkeep: 400, jobs: 4, taxPerJob: 650, shop: { radius: 400, needResidents: 150 }, service: { key: 'shop', radius: 400 }, color: '#E35D7A', glyph: 'מ' },
+  { id: 'mall', name: 'מרכז מסחרי', cat: 'commercial', cw: 3, ch: 2, cost: 2_500_000, upkeep: 8_000, jobs: 80, taxPerJob: 700, shop: { radius: 1_200, needResidents: 3_000 }, service: { key: 'shop', radius: 600 }, color: '#C93C5E', glyph: 'ק' },
+  { id: 'office', name: 'בניין משרדים', cat: 'commercial', cw: 2, ch: 2, cost: 1_500_000, upkeep: 5_000, jobs: 120, taxPerJob: 260, color: '#B39DDB', glyph: 'ע' },
+  { id: 'industry', name: 'אזור תעשייה', cat: 'commercial', cw: 3, ch: 2, cost: 2_000_000, upkeep: 6_000, jobs: 200, taxPerJob: 320, noise: 260, color: '#6A4C93', glyph: 'ת' },
 
   // ציבור
-  { id: 'kindergarten', name: 'גן ילדים', cat: 'public', w: 18, h: 14, cost: 250_000, upkeep: 2_200, service: { key: 'kindergarten', radius: 400 }, color: '#A0704A', glyph: 'ג' },
-  { id: 'school', name: 'בית ספר', cat: 'public', w: 50, h: 36, cost: 2_000_000, upkeep: 10_000, jobs: 40, service: { key: 'school', radius: 800 }, color: '#8B5E3C', glyph: 'ס' },
-  { id: 'clinic', name: 'מרפאה', cat: 'public', w: 20, h: 16, cost: 600_000, upkeep: 4_500, jobs: 10, service: { key: 'clinic', radius: 1_000 }, color: '#A0704A', glyph: '+' },
-  { id: 'hospital', name: 'בית חולים', cat: 'public', w: 80, h: 60, cost: 12_000_000, upkeep: 55_000, jobs: 300, service: { key: 'hospital', radius: 4_000 }, color: '#7A4E2D', glyph: 'ח' },
-  { id: 'community', name: 'מרכז קהילתי', cat: 'public', w: 24, h: 20, cost: 700_000, upkeep: 2_800, service: { key: 'community', radius: 800 }, color: '#A0704A', glyph: 'ק' },
-  { id: 'synagogue', name: 'בית כנסת', cat: 'public', w: 18, h: 16, cost: 400_000, upkeep: 700, service: { key: 'religion', radius: 500 }, color: '#A0704A', glyph: 'כ' },
-  { id: 'police', name: 'תחנת משטרה', cat: 'public', w: 26, h: 20, cost: 1_500_000, upkeep: 12_000, jobs: 25, service: { key: 'police', radius: 1_500 }, color: '#5B6C8F', glyph: 'מ' },
+  { id: 'kindergarten', name: 'גן ילדים', cat: 'public', cw: 1, ch: 1, cost: 250_000, upkeep: 2_200, service: { key: 'kindergarten', radius: 400 }, color: '#A0704A', glyph: 'ג' },
+  { id: 'school', name: 'בית ספר', cat: 'public', cw: 3, ch: 2, cost: 2_000_000, upkeep: 10_000, jobs: 40, service: { key: 'school', radius: 800 }, color: '#8B5E3C', glyph: 'ס' },
+  { id: 'clinic', name: 'מרפאה', cat: 'public', cw: 1, ch: 2, cost: 600_000, upkeep: 4_500, jobs: 10, service: { key: 'clinic', radius: 1_000 }, color: '#A0704A', glyph: '+' },
+  { id: 'hospital', name: 'בית חולים', cat: 'public', cw: 3, ch: 2, cost: 12_000_000, upkeep: 55_000, jobs: 300, service: { key: 'hospital', radius: 4_000 }, color: '#7A4E2D', glyph: 'ח' },
+  { id: 'community', name: 'מרכז קהילתי', cat: 'public', cw: 2, ch: 1, cost: 700_000, upkeep: 2_800, service: { key: 'community', radius: 800 }, color: '#A0704A', glyph: 'ק' },
+  { id: 'synagogue', name: 'בית כנסת', cat: 'public', cw: 1, ch: 1, cost: 400_000, upkeep: 700, service: { key: 'religion', radius: 500 }, color: '#A0704A', glyph: 'כ' },
+  { id: 'police', name: 'תחנת משטרה', cat: 'public', cw: 2, ch: 2, cost: 1_500_000, upkeep: 12_000, jobs: 25, service: { key: 'police', radius: 1_500 }, color: '#5B6C8F', glyph: 'מ' },
 
   // שירותים
-  { id: 'solar', name: 'חוות סולארית', cat: 'utility', w: 80, h: 60, cost: 2_500_000, upkeep: 3_500, power: 900, color: '#7E95A8', glyph: '⚡' },
-  { id: 'powerplant', name: 'תחנת כוח', cat: 'utility', w: 60, h: 50, cost: 7_000_000, upkeep: 18_000, jobs: 40, power: 4_500, noise: 200, color: '#5F7385', glyph: '⚡' },
-  { id: 'water', name: 'מתקן מים', cat: 'utility', w: 40, h: 30, cost: 2_000_000, upkeep: 5_000, jobs: 10, water: 2_500, color: '#6F9FC0', glyph: '💧' },
+  { id: 'solar', name: 'חוות סולארית', cat: 'utility', cw: 3, ch: 2, cost: 2_500_000, upkeep: 3_500, power: 900, color: '#7E95A8', glyph: '⚡' },
+  { id: 'powerplant', name: 'תחנת כוח', cat: 'utility', cw: 2, ch: 3, cost: 7_000_000, upkeep: 18_000, jobs: 40, power: 4_500, noise: 200, color: '#5F7385', glyph: '⚡' },
+  { id: 'water', name: 'מתקן מים', cat: 'utility', cw: 2, ch: 2, cost: 2_000_000, upkeep: 5_000, jobs: 10, water: 2_500, color: '#6F9FC0', glyph: '💧' },
 
   // פארקים ופיתוח
-  { id: 'park_small', name: 'גינה', cat: 'park', w: 30, h: 30, cost: 150_000, upkeep: 500, service: { key: 'park', radius: 300 }, color: '#8CC572', glyph: '' },
-  { id: 'park_large', name: 'פארק', cat: 'park', w: 100, h: 80, cost: 1_200_000, upkeep: 3_500, service: { key: 'park', radius: 700 }, color: '#6BAF5B', glyph: '' },
-  { id: 'plaza', name: 'כיכר עירונית', cat: 'park', w: 40, h: 40, cost: 500_000, upkeep: 1_200, service: { key: 'park', radius: 350 }, color: '#D9D2C3', accent: '#8CC572', glyph: '' },
+  { id: 'park_small', name: 'גינה', cat: 'park', cw: 1, ch: 1, cost: 150_000, upkeep: 500, service: { key: 'park', radius: 300 }, color: '#8CC572', glyph: '' },
+  { id: 'park_large', name: 'פארק', cat: 'park', cw: 3, ch: 2, cost: 1_200_000, upkeep: 3_500, service: { key: 'park', radius: 700 }, color: '#6BAF5B', glyph: '' },
+  { id: 'plaza', name: 'כיכר עירונית', cat: 'park', cw: 2, ch: 2, cost: 500_000, upkeep: 1_200, service: { key: 'park', radius: 350 }, color: '#D9D2C3', accent: '#8CC572', glyph: '' },
 ];
+
+export const BUILDINGS: BuildingDef[] = RAW.map((b) => ({ ...b, w: b.cw * GRID, h: b.ch * GRID }));
 
 export const BUILDING_BY_ID: Record<string, BuildingDef> = Object.fromEntries(BUILDINGS.map((b) => [b.id, b]));
 
