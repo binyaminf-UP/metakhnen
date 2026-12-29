@@ -6,14 +6,16 @@ export function play(S, seed, smart, days = 34) {
   const act = () => {
     for (let i = 0; i < 3; i++) {
       const out = S.all(s).filter(o => !S.joined(s, o)), inn = S.all(s).filter(o => S.joined(s, o)); let did = false;
-      for (const o of out.sort((a, b) => (b.pop || 5) - (a.pop || 5))) { const c = (inn.length ? inn : S.all(s).filter(q => q !== o)).sort((a, b) => S.D(a, o) - S.D(b, o)); for (const q of c.slice(0, 3)) if (tryRoad(o, q, o.pop > 40 && s.cash > 90 ? 2 : 1)) { did = true; break; } if (did) break; }
+      for (const o of out.sort((a, b) => (b.pop || 5) - (a.pop || 5))) { const c = (inn.length ? inn : S.all(s).filter(q => q !== o)).sort((a, b) => S.D(a, o) - S.D(b, o)); for (const q of c.slice(0, 3)) if (tryRoad(o, q, o.pop > 40 && s.cash > 90 ? 2 : 1)) { did = true; break; } if (!did && S.rule.ferry && !c.slice(0, 3).some(q => S.planRoad(s, o.n, q.n, 1).path)) for (const q of c.slice(0, 8)) if (tryRoad(o, q, 4)) { did = true; break; } if (did) break; }
       if (!did) break;
     }
     for (const r of s.roads) if (r.broken) S.fix(s, r);
+    if (smart === true && S.rule.floodAll) for (const r of [...s.roads].sort((a, b) => b.pk - a.pk)) if (r.wet && !r.dry && S.dryCost(r) < spare() - 15) { S.addDry(s, r); break; }
     const hot = s.roads.filter(r => S.busy(s, r) > .85).sort((a, b) => S.busy(s, b) - S.busy(s, a));
-    for (const r of hot.slice(0, 3)) { if (r.k === 4) { if (smart && r.trains < 3 && S.trainCost(r) < spare()) S.addTrains(s, r); continue; } if (r.k < 3 && S.upCost(s, r, r.k + 1) < spare()) { S.upgrade(s, r, r.k + 1); break; } if (smart && r.k > 1 && !r.bus && S.busCost(s, r) < spare()) { S.addBus(s, r); break; } }
+    for (const r of hot.slice(0, 3)) { if (r.k === 4) { if (smart && r.trains < S.trainsMax && S.trainCost(r) < spare()) S.addTrains(s, r); continue; } if (r.k < 3 && S.upCost(s, r, r.k + 1) < spare()) { S.upgrade(s, r, r.k + 1); break; } if (smart && r.k > 1 && !r.bus && S.busCost(s, r) < spare()) { S.addBus(s, r); break; } }
     if (smart === 'רק מהירים') for (const r of s.roads) if (r.k < 3 && S.upCost(s, r, 3) < s.cash - 30) { S.upgrade(s, r, 3); break; }
-    const want = S.region.final.find(q => q.k === 'rail');
+    const want = S.region.final.find(q => q.k === 'rail'), full = S.region.final.find(q => q.k === 'trains');
+    if (smart === true && full && s.phase === 1) { const l = s.roads.filter(r => r.k === 4 && r.trains < 3).sort((a, b) => b.pk - a.pk)[0]; if (l && s.roads.filter(r => r.k === 4 && r.trains > 2).length < full.n && S.trainCost(l) < spare()) S.addTrains(s, l); }
     if (smart === true && want && s.phase === 1 && s.rail && s.roads.filter(r => r.k === 4).length < want.n && s.sat > .5) { // חוסך למסילה
       const l = s.towns.filter(t => t.pop > 24).flatMap(a => S.all(s).filter(b => b !== a && S.D(a, b) > 5 && S.D(a, b) < 14).map(b => [((b.pop || 20) + a.pop) / S.D(a, b), a, b])).sort((p, q) => q[0] - p[0]);
       for (const [, a, b] of l.slice(0, 6)) if (tryRoad(a, b, 4)) break; if (Math.floor(S.day(s)) % 3) return;

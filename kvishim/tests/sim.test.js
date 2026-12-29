@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { createSim } from '../src/sim.js';
 import { REGIONS } from '../src/regions.js';
-import { LINKS, RAIL } from '../src/balance.js';
+import { KIND, LINKS, RAIL } from '../src/balance.js';
 
 const sims = Object.fromEntries(REGIONS.map(r => [r.id, createSim(r)])), C = sims.center;
 const rich = (S, seed = 5) => { const s = S.fresh(seed); s.cash = 1e6; s.plan = []; return s; };
@@ -20,7 +20,8 @@ describe('נתונים', () => {
   for (const r of REGIONS) it(`${r.id}: כל מקום קיים, מופיע פעם אחת ונגיש`, () => {
     const S = sims[r.id], names = [...r.start, ...r.first, ...r.second].flat(); expect([...names].sort()).toEqual(S.PLACES.map(p => p.name).sort());
     for (const p of S.PLACES) expect(p.fact.length).toBeGreaterThan(5); for (const t of r.towns) expect(t.year).toBeTruthy();
-    const s = { ...S.fresh(3), roads: [], occ: null }, a = S.PLACES[0].n; s.open = S.GATES.map(g => g.name); s.towns = []; s.spots = []; for (const p of S.PLACES.slice(1)) expect(S.route(s, a, p.n), p.name).toBeTruthy();
+    const s = { ...S.fresh(3), roads: [], occ: null }, a = S.PLACES[0].n; s.open = S.GATES.map(g => g.name); s.towns = []; s.spots = []; const seen = new Set([a]), todo = [a], ways = r.rules.ferry ? [1, RAIL] : [1];
+    while (todo.length) { const n = todo.pop(); for (const p of S.PLACES) if (!seen.has(p.n) && ways.some(k => S.route(s, n, p.n, { k }))) { seen.add(p.n); if (r.rules.ferry) todo.push(p.n); } } expect(S.PLACES.filter(p => !seen.has(p.n)).map(p => p.name)).toEqual([]);
   });
   it('עיר ראשית לא מתחילה ככפר', () => { const s = rich(C); expect(C.level(C.addPlace(s, 'ירושלים'))).toBe(3); expect(C.level(C.addPlace(s, 'שוהם'))).toBe(1); });
   it('פיסוק: בלי em dash, מקף עברי ומירכאות טיפוגרפיות', () => { const dir = new URL('..', import.meta.url); for (const f of ['index.html', 'STAGES.md', 'README.md', ...readdirSync(new URL('src', dir)).map(q => 'src/' + q)]) expect(readFileSync(new URL(f, dir), 'utf8'), f).not.toMatch(/[\u2014\u05BE\u201C\u201D\u201E\u05F4]/); });
@@ -50,11 +51,11 @@ describe('סלילה', () => {
     const s = rich(C), a = node(C, s, 'פתח תקווה'), b = node(C, s, 'רחובות'); lay(C, s, a, b, 2); const r = s.roads[0], n = r.path[r.path.length >> 1], q = C.reshaped(s, r, n + 3); expect(q.path).toContain(n + 3); C.reshape(s, r, q); expect(s.roads).toHaveLength(1); expect(C.ends(s.roads[0]).sort()).toEqual([a, b].sort()); expect(s.roads[0].k).toBe(2); sound(C, s);
   });
   it('יישוב שנפתח על כביש קיים מתחבר אליו', () => { const S = sims.center, s = rich(S), p = S.PLACES.find(q => q.name === 'לוד'), a = S.id(p.x - 3, p.y), b = S.id(p.x + 3, p.y); S.build(s, S.route(s, a, b), 1); expect(s.roads[0].path).toContain(p.n); const o = S.addPlace(s, 'לוד'); expect(s.roads).toHaveLength(2); expect(S.joined(s, o)).toBe(true); sound(S, s); });
-  it('פעולות אקראיות לא שוברות את הרשת, וגם שמירה וטעינה', () => {
+  for (const [id, S] of Object.entries(sims)) it(`${id}: פעולות אקראיות לא שוברות את הרשת, וגם שמירה וטעינה`, () => {
     let x = 7; const rnd = n => (x = x * 48271 % 2147483647) % n;
-    for (const S of Object.values(sims)) { const s = rich(S, 9); for (const l of [S.region.first, S.region.second]) for (const n of l.flat()) S.addPlace(s, n); const l = S.all(s);
+    const s = rich(S, 9); for (const l of [S.region.first, S.region.second]) for (const n of l.flat()) S.addPlace(s, n); const l = S.all(s);
       for (let i = 0; i < 80; i++) { const o = rnd(10), r = s.roads[rnd(s.roads.length || 1)]; if (o < 6 || !r) lay(S, s, l[rnd(l.length)].n, l[rnd(l.length)].n, 1 + rnd(S.rule.noRail ? 3 : 4)); else if (o === 6) S.remove(s, r); else if (o === 7 && r.k < 3) S.upgrade(s, r, r.k + 1); else if (o === 8) S.addBus(s, r); else { const q = S.reshaped(s, r, r.path[r.path.length >> 1] + 2); if (q) S.reshape(s, r, q); } sound(S, s); }
-      S.assign(s); const t = S.unpack(JSON.parse(JSON.stringify(S.pack(s)))); expect(t.roads.length).toBe(s.roads.length); expect(t.edges.size).toBe(s.edges.size); }
+      S.assign(s); const t = S.unpack(JSON.parse(JSON.stringify(S.pack(s)))); expect(t.roads.length).toBe(s.roads.length); expect(t.edges.size).toBe(s.edges.size);
   });
 });
 
@@ -89,3 +90,20 @@ describe('משוב על אירועים ופרויקטים', () => {
   });
   it('פרויקט שאושר בגרסה קודמת, בלי נתונים שמורים, לא נשבר', () => { for (const S of Object.values(sims)) { const s = net(S); for (const p of S.region.projects || []) { s.offers[p.id] = 'yes'; delete s.proj[p.id]; expect(S.projectInfo(s, p).state).toBe('done'); } } });
 });
+
+describe('מנגנוני השלבים 6 – 8', () => {
+  it('גשר נחל: שיטפון סוגר כל כביש שחוצה נחל, חוץ ממי שיש לו גשר', () => {
+    const S = sims.negev, s = rich(S); lay(S, s, node(S, s, 'באר שבע'), node(S, s, 'נאות חובב'), 3); const r = s.roads[0]; expect(r.wet).toBe(true); expect(S.trouble(s, 'flood')).toBe('flood'); expect(S.stopped(s, r)).toBe(true);
+    const cash = s.cash; expect(S.addDry(s, r)).toBe(true); expect(s.cash).toBeLessThan(cash); expect(S.stopped(s, r)).toBe(false); expect(S.addDry(s, r)).toBe(false); expect(S.trouble(s, 'flood')).toBe(null);
+    expect(S.unpack(JSON.parse(JSON.stringify(S.pack(s)))).roads[0].dry).toBe(true); expect(sims.north.addDry({ cash: 1e6 }, { ...r, dry: false })).toBe(false);
+  });
+  it('מעבורת: רק בים, מחברת אי, ונעצרת בסערה', () => {
+    const S = sims.greece, s = rich(S), a = node(S, s, 'פיראוס'), b = node(S, s, 'ארמופולי'); expect(s.rail).toBe(true); expect(S.planRoad(s, a, b, 1).why).toContain('מעבורת');
+    const q = S.planRoad(s, a, b, RAIL); expect(q.path.filter(n => !S.SN[n]).length).toBeLessThan(7); S.build(s, q.path, RAIL); expect(S.joined(s, S.places(s).get(b))).toBe(true); lay(S, s, a, node(S, s, 'אתונה'));
+    S.assign(s); expect(S.places(s).get(b).trips.some(t => t.ok && !t.local)).toBe(true); expect(S.trouble(s, 'strike')).toBe(null); expect(S.trouble(s, 'storm')).toBe('storm'); expect(S.stopped(s, s.roads[0])).toBe(true); expect(S.stopped(s, s.roads.at(-1))).toBe(false);
+  });
+  it('בדלתת הנילוס רכבת מכילה חצי, ואפשר להוסיף עד 6', () => {
+    const S = sims.nile, s = rich(S); const q = S.planRoad(s, node(S, s, 'קהיר'), node(S, s, 'בנהא'), RAIL); S.build(s, q.path, RAIL); const r = s.roads[0], one = S.cap(s, r); expect(one).toBe(KIND[RAIL].cap / 2); while (S.addTrains(s, r)); expect(r.trains).toBe(6); expect(S.cap(s, r)).toBe(one * 6); s.railMul = 1.6; expect(S.cap(s, r)).toBeCloseTo(one * 9.6);
+  });
+});
+
