@@ -63,7 +63,7 @@ export function createSim(region) {
   // מחזירה תוכנית: [יום, [שמות]]. מקומות שמגיעים באותו זמן הם "גל".
   function schedule(s, list, from, gap, chunk) { let t = from; return shuffle(s, list, chunk).map(e => { const o = [t, Array.isArray(e) ? e : [e]]; t += gap * (Array.isArray(e) ? 1.6 : 1); return o; }); }
   function fresh(seed) {
-    const s = { v: 4, region: region.id, time: 0, cash: rule.start, roads: [], rid: 1, junc: {}, thru: {}, towns: [], spots: [], sat: .7, acc: 0, pay: 0, trips: 0, days: 0, last: null, rs: (seed || 1) % 2147483646 + 1, phase: 0, hold: 0, risk: 0, fails: 0, ask: null, news: [], fx: [], nextEvent: 0, offers: {}, rail: false, open: GATES.filter(q => q.open).map(q => q.name), boost: [], tunnelCost: 1, stars: 0, cross: 0, crossDay: 0 };
+    const s = { v: 4, region: region.id, time: 0, cash: rule.start, roads: [], rid: 1, junc: {}, thru: {}, towns: [], spots: [], sat: .7, acc: 0, pay: 0, trips: 0, days: 0, last: null, rs: (seed || 1) % 2147483646 + 1, phase: 0, hold: 0, risk: 0, fails: 0, ask: null, news: [], fx: [], nextEvent: 0, offers: {}, proj: {}, rail: false, open: GATES.filter(q => q.open).map(q => q.name), boost: [], tunnelCost: 1, stars: 0, cross: 0, crossDay: 0 };
     for (let i = 0; i < 5; i++) rnd(s);
     s.reserves = shuffle(s, RESERVES.map((_, i) => i), 99).slice(0, region.pickReserves || 5).sort((a, b) => a - b);
     for (const n of region.start) addPlace(s, n);
@@ -139,11 +139,11 @@ export function createSim(region) {
   function upgrade(s, r, k) { const c = upCost(s, r, k); if (c > s.cash) return false; s.cash -= c; r.paid += Math.max(0, base(s, r.path, k) - base(s, r.path, r.k)); r.k = k; for (const n of ends(r)) tidy(s, n); settle(s); index(s); return true; }
   const plainLen = r => r.path.reduce((a, n, i) => i ? a + len(r.path[i - 1], n) : 0, 0);
   const busCost = (s, r) => Math.max(2, Math.round(plainLen(r) * BUS.cost * (s.busCheap ? .5 : 1)));
-  function addBus(s, r) { const c = busCost(s, r); if (r.k !== 2 && r.k !== 3 || r.bus || c > s.cash) return false; s.cash -= c; r.paid += c; r.bus = true; for (const n of ends(r)) tidy(s, n); settle(s); index(s); return true; }
+  function addBus(s, r) { const c = busCost(s, r); if (r.k !== 2 && r.k !== 3 || r.bus || c > s.cash) return false; s.cash -= c; if (s.busCheap) saved(s, 'bus', c); r.paid += c; r.bus = true; for (const n of ends(r)) tidy(s, n); settle(s); index(s); return true; }
   const trainCost = r => Math.round(plainLen(r) * TRAINS.cost * r.trains);
   function addTrains(s, r) { const c = trainCost(r); if (r.k !== RAIL || r.trains >= TRAINS.max || c > s.cash) return false; s.cash -= c; r.paid += c; r.trains++; return true; }
   const fixCost = (s, r) => Math.max(3, Math.round(base(s, r.path, r.k) * .35));
-  function fix(s, r) { const c = fixCost(s, r); if (!r.broken || c > s.cash) return false; s.cash -= c; r.broken = 0; s.fx = s.fx.filter(f => f.t !== 'quake'); return true; }
+  function fix(s, r) { const c = fixCost(s, r); if (!r.broken || c > s.cash) return false; s.cash -= c; r.broken = 0; return true; }
   function setJunc(s, n, t) { const was = s.junc[n] ? JUNC[s.junc[n].t].cost : 0, c = Math.max(0, JUNC[t].cost - was); if (c > s.cash) return false; s.cash -= c; const paid = (s.junc[n]?.paid || 0) + c; if (t === 'plain') delete s.junc[n]; else s.junc[n] = { t, paid, ...(t === 'over' ? { up: [...s.jx.get(n).pairs.at(-1)] } : {}) }; return true; }
   const juncOptions = j => j.fast ? (j.full ? ['over', 'inter'] : ['inter']) : ['plain', 'round', 'light', ...(j.pairs.length > 1 ? ['over'] : []), 'inter'];
 
@@ -250,7 +250,8 @@ export function createSim(region) {
     }
     for (const r of s.roads) { r.v += ((aux.get(r) || 0) - r.v) * .2; r.pk = Math.max(r.pk * .9965, r.v); r.mul = boostOf(s, r); }
   }
-  function boostOf(s, r) { let m = 1; for (const b of s.boost) { if (r.k === RAIL) continue; const hit = b.line ? r.path.some(n => lineDist(X(n), Y(n), P(b.line)) < 1) : r.path.some(n => { const [x, y] = at(b.lat, b.lon); return Math.hypot(X(n) - x, Y(n) - y) < b.km / region.km; }); if (hit) m *= s.time < b.done ? .6 : b.mul || 1; } return m; }
+  const hits = (b, r) => r.k !== RAIL && (b.line ? r.path.some(n => lineDist(X(n), Y(n), P(b.line)) < 1) : r.path.some(n => { const [x, y] = at(b.lat, b.lon); return Math.hypot(X(n) - x, Y(n) - y) < b.km / region.km; }));
+  function boostOf(s, r) { let m = 1; for (const b of s.boost) if (hits(b, r)) m *= s.time < b.done ? .6 : b.mul || 1; return m; }
   // איכות נסיעה 0–1: זמן מול הזמן האידיאלי, ועונש על כל תחנה בדרך
   const good = p => p.local ? 1 : p.ok ? clamp((rule.slack - p.t / p.ideal) / 1.6, 0, 1) * Math.max(.3, 1 - TRIP.stopSat * p.stops) : 0;
   const payOf = p => (p.local ? .35 : (p.fav ? TRIP.favouritePay : 1) * (p.stops < .5 ? TRIP.directPay : Math.max(.5, 1 - TRIP.stopPay * p.stops)));
@@ -262,17 +263,42 @@ export function createSim(region) {
   function trouble(s, force) {
     const roads = s.roads.filter(r => r.k !== RAIL), can = { flood: roads.some(r => r.wet && r.k < 2), snow: roads.some(r => r.hill && !r.tunnel), crash: roads.some(r => load(s, r) > .3 || r.pk > 5), quake: roads.length > 5, strike: s.roads.some(r => r.k === RAIL), festival: s.spots.some(p => p.use === 'fun' || p.use === 'tour') };
     const t = force || pick(s, (region.events || []).filter(e => can[e])); if (!t || !can[t]) return null; const E = EVENTS[t]; let extra = '', o = null; const until = s.time + E.days * DAY;
-    if (t === 'flood') for (const r of roads) if (r.wet && r.k < 2) r.until = until;
-    if (t === 'crash') { const r = roads.reduce((a, b) => b.pk > a.pk ? b : a); r.until = until; o = { x: X(r.path[r.path.length >> 1]), y: Y(r.path[r.path.length >> 1]) }; }
-    if (t === 'quake') { const l = roads.filter(r => r.wet || r.tunnel), r = pick(s, l.length ? l : roads); r.broken = s.time + E.days * DAY; o = { x: X(r.path[r.path.length >> 1]), y: Y(r.path[r.path.length >> 1]) }; }
+    const mid = r => ({ x: X(r.path[r.path.length >> 1]), y: Y(r.path[r.path.length >> 1]) }), title = r => ends(r).every(n => isPlace(s, n)) ? ends(r).map(n => places(s).get(n).name).join(' – ') : 'ליד ' + all(s).reduce((a, b) => D(b, mid(r)) < D(a, mid(r)) ? b : a).name, some = (l, one, many) => { o = mid(l.reduce((a, b) => b.pk > a.pk ? b : a)); extra = l.length === 1 ? one : `${l.length} ${many}`; };
+    if (t === 'flood') { const l = roads.filter(r => r.wet && r.k < 2); for (const r of l) r.until = until; some(l, 'כביש מקומי אחד', 'כבישים מקומיים'); }
+    if (t === 'snow') some(roads.filter(r => r.hill && !r.tunnel), 'כביש הררי אחד', 'כבישים הרריים');
+    if (t === 'strike') some(s.roads.filter(r => r.k === RAIL), 'קו רכבת אחד', 'קווי רכבת');
+    if (t === 'crash') { const r = roads.reduce((a, b) => b.pk > a.pk ? b : a); r.until = until; o = mid(r); extra = title(r); }
+    if (t === 'quake') { const l = roads.filter(r => r.wet || r.tunnel), r = pick(s, l.length ? l : roads); r.broken = s.time + E.days * DAY; o = mid(r); extra = title(r); }
     if (t === 'festival') { o = pick(s, s.spots.filter(p => p.use === 'fun' || p.use === 'tour')); extra = o.name; }
-    s.fx.push({ t, until, name: extra }); tell(s, E.text.replace('%', extra), o); return t;
+    s.fx.push({ t, until, name: extra, x: o.x, y: o.y, sat: s.sat }); s.news.push({ kind: 'event', t, text: E.text.replace('%', extra), o }); return t;
   }
   function decide(s, yes) { // תשובה להצעת פרויקט לאומי
     const p = region.projects.find(q => q.id === s.ask?.offer); s.ask = null; if (!p) return; if (!yes || p.cost > s.cash) { s.offers[p.id] = 'no'; s.risk = Math.min(95, s.risk + 5); return; }
-    s.offers[p.id] = 'yes'; s.cash -= p.cost; const done = s.time + p.days * DAY; if (p.boost) s.boost.push({ ...p.boost, done }); s.fx.push({ t: 'project', id: p.id, until: done });
+    s.offers[p.id] = 'yes'; s.cash -= p.cost; const done = s.time + p.days * DAY; s.proj[p.id] = { cost: p.cost, start: s.time, done, sat: s.sat, got: 0 }; if (p.boost) s.boost.push({ ...p.boost, done }); s.fx.push({ t: 'project', id: p.id, until: done });
   }
-  function finish(s, id) { const p = region.projects.find(q => q.id === id); if (p.gate) s.open.push(p.gate); if (p.grant) s.grant = (s.grant || 0) + p.grant; if (p.tunnelCost) { s.tunnelCost = p.tunnelCost; prepare(s); } if (p.bus) s.busCheap = true; tell(s, p.done); }
+  function finish(s, id) { const p = region.projects.find(q => q.id === id); if (p.gate) s.open.push(p.gate); if (p.grant) s.grant = (s.grant || 0) + p.grant; if (p.tunnelCost) { s.tunnelCost = p.tunnelCost; prepare(s); } if (p.bus) s.busCheap = true; s.news.push({ kind: 'built', id, text: p.done }); }
+  const saved = (s, kind, v) => { for (const p of region.projects || []) if (p[kind] && s.proj[p.id]?.done <= s.time) s.proj[p.id].got += v; };
+  // מה פרויקט לאומי עושה כרגע ברשת של השחקן, במספרים. state: new, no, work, done
+  function projectInfo(s, p) {
+    const q = s.proj[p.id], w = s.fx.find(f => f.t === 'project' && f.id === p.id), state = s.offers[p.id] === 'yes' ? w ? 'work' : 'done' : s.offers[p.id] === 'no' ? 'no' : 'new', lines = [], per = v => Math.round(v * 100) + '%';
+    let o = null; if (p.boost) { const [x, y] = p.boost.line ? P(p.boost.line)[p.boost.line.length >> 1] : at(p.boost.lat, p.boost.lon); o = { x, y }; } else if (p.gate) o = GATES.find(g => g.name === p.gate);
+    const near = p.boost ? s.roads.filter(r => hits(p.boost, r)) : [], many = near.length === 1 ? 'כביש אחד' : `${near.length} כבישים`;
+    if (p.boost && state !== 'no') {
+      if (!near.length) lines.push(state === 'done' ? (p.boost.mul ? 'אין לך כרגע כבישים באזור, ולכן התוספת עוד לא מנוצלת' : '') : 'אין לך כרגע כבישים באזור, ולכן העבודות לא יאטו דבר');
+      else if (state === 'new') lines.push(`באזור יש לך ${many}. בזמן העבודות הם יכילו 40% פחות`);
+      else if (state === 'work') lines.push(`העבודות מאטות כרגע ${many} שלך: קיבולת נמוכה ב-40%`);
+      else if (p.boost.mul) { const r = near.reduce((a, b) => busy(s, b) > busy(s, a) ? b : a), l = busy(s, r); lines.push(`${many} שלך באזור: קיבולת גבוהה ב-${per(p.boost.mul - 1)}`, `בעמוס שבהם, העומס בשיא הוא ${per(l)}. בלי הפרויקט היה ${per(l * p.boost.mul)}`); }
+    }
+    if (p.grant && state === 'new') lines.push(`ההשקעה חוזרת אחרי ${Math.ceil(p.cost / p.grant)} ימי מענק`);
+    if (state === 'done') {
+      if (p.grant) lines.push(`מענק של ${p.grant} בכל יום` + (q ? `. עד עכשיו נכנסו ${q.got} מתוך ${q.cost} שהשקעת` : ''));
+      if (p.bus) lines.push('נתיב אוטובוסים עולה חצי' + (q ? `. עד עכשיו חסכת ${q.got}` : ''));
+      if (p.tunnelCost) lines.push(`מנהרה עולה פי ${GROUND.tunnel * p.tunnelCost} ממשבצת רגילה, במקום פי ${GROUND.tunnel}`);
+      if (p.gate) lines.push(s.roads.some(r => r.gate?.name === p.gate) ? `במעבר החדש עוברים עכשיו ${Math.round((s.gateV?.[p.gate] || 0) * 10)} נוסעים` : 'עוד לא סללת כביש דרך המעבר החדש');
+    }
+    if (q && state !== 'no') lines.push(`שביעות הרצון: ${per(q.sat)} כשאישרת, ${per(s.sat)} עכשיו. משפיעים עליה גם דברים אחרים`);
+    return { state, o, near, lines: lines.filter(Boolean), left: w ? Math.max(1, Math.ceil((w.until - s.time) / DAY * 24)) : 0 };
+  }
 
   /* ----- יעדים ----- */
   const joined = (s, o) => s.roads.some(r => ends(r).includes(o.n)), linked = s => all(s).filter(o => joined(s, o)).length;
@@ -293,7 +319,7 @@ export function createSim(region) {
     if (s.phase === 0) { s.phase = 1; s.hold = 0; s.cash += rule.bonus; s.plan = schedule(s, region.second, day(s) + .4, region.gap2 || 1.1, 2); s.nextEvent = day(s) + 1; } s.ask = null;
   }
   function endDay(s) {
-    s.days++; s.last = income(s); s.cash += s.last.sum; s.pay = s.trips = 0; s.crossDay = s.cross; s.cross = 0;
+    s.days++; s.last = income(s); s.cash += s.last.sum; saved(s, 'grant', s.grant || 0); s.pay = s.trips = 0; s.crossDay = s.cross; s.cross = 0;
     s.hold = s.sat >= (s.phase ? rule.finalSat : rule.baseSat) ? s.hold + 1 : 0;
     if (rule.reserveAnger) { const l = s.roads.filter(r => r.ring); if (l.length) { s.risk += Math.min(12, l.length * rule.reserveAnger); tell(s, `התושבים כועסים: ${l.length === 1 ? 'כביש אחד צמוד' : l.length + ' כבישים צמודים'} לשמורת טבע`); } }
     if (s.ask) return;
@@ -303,7 +329,8 @@ export function createSim(region) {
   function step(s, dt) {
     if (s.ask) return; const before = Math.floor(day(s)); s.time += dt; s.acc += dt;
     while (s.plan.length && s.plan[0][0] <= day(s)) { const [, names] = s.plan.shift(), l = names.map(n => addPlace(s, n)).filter(Boolean); if (l.length > 1) tell(s, `גל יישובים: ${l.map(o => o.name).join(', ')} נפתחו בבת אחת`, l[0]); for (const o of l) s.news.push({ kind: 'place', o, quiet: l.length > 1 }); }
-    for (const f of s.fx) if (f.until <= s.time && f.t === 'project') finish(s, f.id); s.fx = s.fx.filter(f => f.until > s.time); for (const r of s.roads) if (r.broken && r.broken < s.time) r.broken = 0;
+    for (const f of s.fx) if (f.until <= s.time && f.t === 'project') finish(s, f.id); for (const r of s.roads) if (r.broken && r.broken < s.time) r.broken = 0;
+    const wreck = s.roads.some(r => r.broken); s.fx = s.fx.filter(f => { if (f.until > s.time) return f.t !== 'quake' || wreck; if (EVENTS[f.t]) tell(s, EVENTS[f.t].end + (f.sat ? `. שביעות הרצון בזמן הזה: מ-${Math.round(f.sat * 100)}% ל-${Math.round(s.sat * 100)}%` : '')); return false; });
     while (s.acc >= .25) {
       s.acc -= .25; assign(s); const h = hour(s), r = .25 / DAY; let A = 0, Q = 0;
       for (const t of s.towns) {
@@ -325,5 +352,5 @@ export function createSim(region) {
   const pack = s => { const o = {}; for (const k in s) if (!SKIP.includes(k)) o[k] = s[k]; o.roads = s.roads.map(r => ({ id: r.id, k: r.k, path: r.path, paid: r.paid, bus: r.bus, trains: r.trains, v: +r.v.toFixed(2), pk: +r.pk.toFixed(2), until: r.until, broken: r.broken })); o.towns = s.towns.map(t => ({ ...t, trips: [] })); return structuredClone(o); };
   function unpack(o) { if (!o || o.v !== 4 || o.region !== region.id) return null; const s = { ...fresh(1), ...structuredClone(o), news: [], occ: null }; prepare(s); assign(s); return s; }
 
-  return { region, rule, W, H, N, X, Y, id, key, D, at, P, SEAS, LANDS, LAKES, RIVERS, BORDER, HILLS, RIDGES, RESERVES, PLACES, GATES, PK, TN, SN, fresh, pack, unpack, prepare, index, all, day, level, radius, links, limit, isFull, isPlace, places, planRoad, route, base, quote, build, remove, refund, upCost, upgrade, busCost, addBus, trainCost, addTrains, fixCost, fix, setJunc, juncOptions, reshaped, reshape, ends, junctions, load, busy, cap, pace, stopped, time, step, assign, good, payOf, favourite, hour, there, back, flow, night, income, upkeep, goals, met, late, go, decide, trouble, joined, motor, wet, inside, addPlace, inOval };
+  return { region, rule, W, H, N, X, Y, id, key, D, at, P, SEAS, LANDS, LAKES, RIVERS, BORDER, HILLS, RIDGES, RESERVES, PLACES, GATES, PK, TN, SN, fresh, pack, unpack, prepare, index, all, day, level, radius, links, limit, isFull, isPlace, places, planRoad, route, base, quote, build, remove, refund, upCost, upgrade, busCost, addBus, trainCost, addTrains, fixCost, fix, setJunc, juncOptions, reshaped, reshape, ends, junctions, load, busy, cap, pace, stopped, time, step, assign, good, payOf, favourite, hour, there, back, flow, night, income, upkeep, goals, met, late, go, decide, trouble, projectInfo, joined, motor, wet, inside, addPlace, inOval };
 }

@@ -1,11 +1,11 @@
 /* ממשק, מגע וציור. הכללים עצמם נמצאים ב-sim.js */
 import { REGIONS } from './regions.js';
-import { FOLK } from './content.js';
+import { FOLK, EVENTS } from './content.js';
 import { DAY, KIND, RAIL, JUNC, GROUND, BUS, TRAINS, TYPES } from './balance.js';
 import { createSim } from './sim.js';
 
 const $ = i => document.getElementById(i), cv = $('c'), esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]), num = n => `\u2066${n}\u2069`, signed = n => num((n > 0 ? '+' : '') + n);
-let g = cv.getContext('2d');
+let g = cv.getContext('2d'), boom = null, chips = ''; const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 /* צבעים לפי מקרא תשריט: מגורים כתום, מסחר אפור, תעסוקה סגול, מבני ציבור חום, שטח פתוח ירוק */
 const COL = { work: '#7d3cb5', study: '#7a4a21', shop: '#8d9299', fun: '#3c9a47', health: '#b07a4a', tour: '#12a3b4', air: '#2b4c8f' }, HOME = '#f28c1e', INK = '#2b3340';
 const NAME = { work: 'תעסוקה', study: 'לימודים', shop: 'מסחר', fun: 'בילוי', health: 'בריאות', tour: 'תיירות', air: 'שדה תעופה' }, LEVEL = ['', 'כפר', 'עיירה', 'עיר'], ROAD = ['', 'כביש מקומי', 'כביש אזורי', 'כביש מהיר', 'מסילה'];
@@ -24,7 +24,7 @@ const at = () => REGIONS.findIndex(r => r.id === S.region.id), nextStage = () =>
 function save() { if (!s) return; if (s.stars > (prog.stars[S.region.id] || 0)) prog.stars[S.region.id] = s.stars; prog.cur = S.region.id; write(KEY, prog); if (connected) write(`${KEY}:${S.region.id}`, S.pack(s)); }
 function open(id, anew) {
   if (s && !anew) save(); const region = REGIONS.find(r => r.id === id) || REGIONS[0]; S = createSim(region); ({ W, H, N, X, Y, key } = S);
-  const d = anew ? null : S.unpack(read(`${KEY}:${region.id}`)); s = d || S.fresh(Math.floor(Math.random() * 1e9)); connected = s.roads.length > 0; undo = []; cars = []; fresh = []; hold = mark = draft = goal = gain = down = null; tool = connected ? 0 : 1; paidDays = s.days; paused = true;
+  const d = anew ? null : S.unpack(read(`${KEY}:${region.id}`)); s = d || S.fresh(Math.floor(Math.random() * 1e9)); connected = s.roads.length > 0; undo = []; cars = []; fresh = []; hold = mark = draft = goal = gain = down = null; tool = connected ? 0 : 1; paidDays = s.days; paused = true; free(); boom = null;
   hide(); $('info').innerHTML = ''; say(''); close(); fit(); if (anew) try { localStorage.removeItem(`${KEY}:${region.id}`); } catch { /* אין אחסון */ } prog.cur = region.id; write(KEY, prog); ui();
   if (s.ask) asked(); else if (connected) say('המשחק נשמר. לחץ על המשולש כדי להמשיך', 5000); else intro();
 }
@@ -33,8 +33,10 @@ function fit() { const l = S.all(s), xs = l.map(t => t.x), ys = l.map(t => t.y),
 /* ----- חלונות ----- */
 function sheet(title, html, buttons) {
   $('card').innerHTML = `<h2>${esc(title)}</h2>${html}<div class="btns"></div>`; const box = $('card').querySelector('.btns');
-  buttons.filter(Boolean).forEach(([t, f, alt]) => { const b = document.createElement('button'); b.className = 'btn' + (alt ? ' alt' : ''); b.textContent = t; b.onclick = f; box.append(b); }); $('sheet').className = 'sheet on'; sheetOn = true; box.querySelector('button')?.focus({ preventScroll: true });
+  buttons.filter(Boolean).forEach(([t, f, alt]) => { const b = document.createElement('button'); b.className = 'btn' + (alt ? ' alt' : ''); b.textContent = t; b.onclick = f; box.append(b); }); $('sheet').className = 'sheet on'; sheetOn = true; free(); box.querySelector('button')?.focus({ preventScroll: true });
 }
+// אצבע שהדפדפן לא דיווח על הרמתה הייתה משאירה את המפה במצב צביטה, ואז אי אפשר לסלול
+function free() { pts.clear(); pinch = draft = down = hold = todo = null; }
 function close() { $('sheet').className = 'sheet'; sheetOn = false; }
 const run = () => { close(); if (connected) paused = false; ui(); };
 const toNext = () => { const n = nextStage(); if (n) open(n.id); };
@@ -45,7 +47,10 @@ function rulesHtml() {
   l.push(`שביעות רצון מתחת ל-${Math.round(r.satMin * 100)}% או קופה במינוס מעלות את סיכון הפסילה.`); if (r.deadline) l.push(`יש לסיים את השלב עד יום ${r.deadline}. אחר כך הסיכון עולה.`); l.push(`מחיקה מחזירה ${Math.round(r.refund * 100)}%.` + (r.undo < 40 ? ` ביטול: ${r.undo === 1 ? 'רק הפעולה האחרונה' : 'עד ' + r.undo + ' פעולות'}, ומיד אחריה.` : '')); return `<p>${l.map(esc).join('<br>')}</p>`;
 }
 function intro() { const r = S.region; sheet(`שלב ${at() + 1}: ${r.name}`, `<p>${esc(r.trait)}.</p>${goalsHtml()}${rulesHtml()}`, [['להתחיל', () => { close(); say('גרור מיישוב אל יעד. הכביש מסתדר לבד', 1e9); }]]); }
-function goalsSheet() { sheet('יעדי השלב', `${goalsHtml()}<div>סיכון פסילה: ${num(Math.round(s.risk) + '%')}</div><div class="risk"><i style="width:${s.risk}%"></i></div>${rulesHtml()}`, [['לחזור למשחק', close], s.stars ? nextBtn() : null]); }
+const lines = l => l.map(t => `<p class="fact">${esc(t)}.</p>`).join('');
+const projectsHtml = () => { const l = (S.region.projects || []).filter(p => s.offers[p.id] === 'yes'); return l.length ? `<h3>פרויקטים לאומיים</h3>${l.map(p => { const i = S.projectInfo(s, p); return `<p class="fact"><b>${esc(p.name)}</b>, ${i.state === 'work' ? `בעבודות, עוד ${i.left} שעות` : 'פעיל'}</p>${lines(i.lines)}`; }).join('')}` : ''; };
+function built(id) { const p = S.region.projects.find(q => q.id === id), i = S.projectInfo(s, p); paused = true; say(''); ui(); sheet(`נפתח: ${p.name}`, `<p>${esc(p.done)}.</p>${lines(i.lines)}<p class="fact">אפשר לחזור לנתונים האלה בלחיצה על שורת היעדים.</p>`, [['להמשיך', run], i.o ? ['להראות על המפה', () => { run(); fly(i.o); }, true] : null]); }
+function goalsSheet() { sheet('יעדי השלב', `${goalsHtml()}${projectsHtml()}<div>סיכון פסילה: ${num(Math.round(s.risk) + '%')}</div><div class="risk"><i style="width:${s.risk}%"></i></div>${rulesHtml()}`, [['לחזור למשחק', close], s.stars ? nextBtn() : null]); }
 function stagesSheet() {
   sheet('השלבים', `<ul class="stages">${REGIONS.map((r, i) => `<li><button data-id="${r.id}" ${unlocked(i) ? '' : 'disabled'} aria-current="${r === S.region}"><b>${i + 1}. ${esc(r.name)}</b> ${'★'.repeat(prog.stars[r.id] || 0)}<small>${esc(r.trait)}</small></button></li>`).join('')}</ul><label class="row"><input type="checkbox" id="allopen" ${prog.all ? 'checked' : ''}>מצב ניסוי: כל השלבים פתוחים</label>`, [['לחזור למשחק', close], ['להתחיל את השלב מחדש', () => sheet('להתחיל מחדש?', '<p>המפה הנוכחית של השלב תימחק.</p>', [['להתחיל מחדש', () => open(S.region.id, true)], ['לא', stagesSheet, true]]), true]]);
   $('allopen').onchange = e => { prog.all = e.target.checked; write(KEY, prog); stagesSheet(); }; $('card').querySelectorAll('[data-id]').forEach(b => b.onclick = () => b.dataset.id === S.region.id ? close() : open(b.dataset.id));
@@ -54,7 +59,7 @@ function asked() { // המשחק עצר ומחכה לתשובה
   save(); paused = true; ui(); const t = s.ask.t, sum = `<p>${s.towns.length} יישובים, ${num(Math.round(s.towns.reduce((a, q) => a + q.pop, 0) * 10).toLocaleString('en'))} תושבים, ${num(Math.round(s.sat * 100) + '%')} שביעות רצון.</p>`, go = () => { S.go(s); save(); run(); };
   if (t === 'base') sheet('האזור שלך מבוסס כרגע', `${sum}<p>האם תרצה להמשיך לפיתוח נוסף שלו? ייפתחו עוד ${S.region.second.flat().length} יישובים ויעדים, ותקבל מענק של ${S.rule.bonus}.</p>`, [['להמשיך לפתח', go], nextBtn()]);
   else if (t === 'done') sheet('סיימת את השלב', `${sum}<p>לא יוקמו בו עוד יישובים. האם תרצה לעבור לשלב הבא או להמשיך? אם תמשיך, האירועים יהיו תכופים יותר, ותמיד תוכל לעבור לשלב הבא מהכפתור למעלה.</p>`, [nextBtn(false), ['להמשיך כאן', () => { s.ask = null; save(); run(); }, !!nextStage()]]);
-  else if (t === 'offer') { const p = S.region.projects.find(q => q.id === s.ask.offer), can = s.cash >= p.cost; sheet(`פרויקט לאומי: ${p.name}`, `<p>${esc(p.text)}</p><p>מחיר: ${p.cost}. בקופה: ${Math.floor(s.cash)}.${can ? '' : ' חסר תקציב.'} סירוב מעלה את סיכון הפסילה ב-5%.</p>`, [can ? [`לאשר (${p.cost})`, () => { S.decide(s, true); save(); run(); }] : null, ['לוותר', () => { S.decide(s, false); save(); run(); }, can]]); }
+  else if (t === 'offer') { const p = S.region.projects.find(q => q.id === s.ask.offer), can = s.cash >= p.cost; sheet(`פרויקט לאומי: ${p.name}`, `<p>${esc(p.text)}</p>${lines(S.projectInfo(s, p).lines)}<p>מחיר: ${p.cost}. בקופה: ${Math.floor(s.cash)}.${can ? '' : ' חסר תקציב.'} סירוב מעלה את סיכון הפסילה ב-5%.</p>`, [can ? [`לאשר (${p.cost})`, () => { S.decide(s, true); save(); run(); const i = S.projectInfo(s, p); if (i.o) fly(i.o); say(`העבודות התחילו: ${p.name}. ייפתח בעוד ${i.left} שעות${i.o ? ', והאזור מסומן בכתום' : ''}`, 7000); }] : null, ['לוותר', () => { S.decide(s, false); save(); run(); }, can]]); }
   else sheet('השלב נפסל', `${sum}<p>${s.cash < 0 ? 'הקופה הייתה במינוס.' : S.late(s) ? 'הזמן לסיום השלב עבר.' : s.sat < S.rule.satMin ? 'שביעות הרצון הייתה נמוכה מדי, לאורך זמן מדי.' : 'סיכון הפסילה הגיע ל-100%.'}</p>`, [['לנסות שוב', () => open(S.region.id, true)], s.stars || prog.all ? nextBtn() : null]);
 }
 $('menu').onclick = () => { stagesSheet(); }; $('goal').onclick = goalsSheet; $('next').onclick = () => { if (nextStage()) sheet(`לעבור ל${nextStage().name}?`, '<p>השלב הזה נשמר, ואפשר לחזור אליו ממסך השלבים.</p>', [['לעבור', toNext], ['להישאר', close, true]]); };
@@ -62,14 +67,15 @@ function ui() { $('pause').innerHTML = PI.pause; $('pause').setAttribute('aria-p
 function strip() { const l = S.goals(s), q = l.find(a => !a.wait && a.v < a.max) || l.find(a => a.wait) || l[0], done = s.phase === 2; $('goal').innerHTML = `<span>${done ? 'השלב הושלם' : esc(q.t.replace(' שביעות רצון', ' רצון'))}</span><b>${done ? '' : q.wait ? num(q.max) : num(q.v + '/' + q.max)}</b><div class="risk"><i style="width:${s.risk}%"></i></div>`; }
 $('pause').onclick = () => { paused = true; ui(); }; $('speed').onclick = () => { if (connected) say(''); if (paused) paused = false; else speed = speed > 1 ? 1 : 2.5; ui(); };
 document.querySelectorAll('[data-t]').forEach(b => { b.onpointerdown = () => choose(b); b.onclick = e => { if (!e.detail) choose(b); }; });
-function choose(b) { const t = +b.dataset.t; tool = tool === t ? 0 : t; hide(); mark = null; $('info').innerHTML = ''; say(tool === 9 ? 'לחץ על מקטע כדי למחוק רק אותו' : tool === RAIL ? `מסילה: ${KIND[4].cost} למשבצת. גרור בין שני מקומות` : tool ? `${ROAD[tool]}: ${KIND[tool].cost} למשבצת` + (tool === 3 ? '. חיבור אליו דורש מחלף' : '') : '', 3500); ui(); }
+function choose(b) { const t = +b.dataset.t; tool = tool === t && connected ? 0 : t; hide(); mark = null; $('info').innerHTML = ''; say(tool === 9 ? 'לחץ על מקטע כדי למחוק רק אותו' : tool === RAIL ? `מסילה: ${KIND[4].cost} למשבצת. גרור בין שני מקומות` : tool ? `${ROAD[tool]}: ${KIND[tool].cost} למשבצת` + (tool === 3 ? '. חיבור אליו דורש מחלף' : '') : '', 3500); ui(); }
 /* כל פעולה זוכרת את המצב שלפניה, כדי שאפשר יהיה לבטל אותה */
 const snap = () => ({ roads: s.roads.map(r => ({ ...r, path: [...r.path] })), junc: structuredClone(s.junc), thru: structuredClone(s.thru), rid: s.rid, cash: s.cash, time: s.time });
 function act(fn) { const u = snap(); if (fn() === false) { say('חסר תקציב', 2500); return false; } u.delta = u.cash - s.cash; undo.push(u); while (undo.length > S.rule.undo) undo.shift(); after(); return true; }
+const fly = o => { goal = { x: o.x, y: o.y, u: Math.max(20, Math.min(26, cam.u)) }; };
 function after() { cars = cars.filter(c => c.path.every((n, i) => !i || s.edges.has(key(c.path[i - 1], n)))); S.assign(s); save(); ui(); }
 $('undo').onclick = () => { const u = undo.pop(); if (!u) return; s.roads = u.roads; s.junc = u.junc; s.thru = u.thru; s.rid = u.rid; s.cash += u.delta; S.index(s); cars = []; hide(); after(); };
 $('money').onclick = () => {
-  const i = S.income(s), rows = [['קבוע לכל יום', i.base], [`${num(Math.round(i.trips * 10))} נסיעות טובות היום`, signed(i.extra)], ['תחזוקת כבישים ומסילות', signed(-i.keep)], ['ייכנס בסוף היום', signed(i.sum)], ['כביש מקומי / אזורי / מהיר, למשבצת', `${KIND[1].cost} / ${KIND[2].cost} / ${KIND[3].cost}`], ['מסילה, למשבצת', KIND[4].cost], ['בהר', `פי ${GROUND.hill}`], ['ליד שמורה', `פי ${S.rule.nearReserve}`], ...(S.rule.tunnels ? [['מנהרה', `פי ${GROUND.tunnel * s.tunnelCost}`]] : []), ['גשר מעל נחל', `כמו ${GROUND.bridge} משבצות`], ['מעגל / רמזור', `${JUNC.round.cost} / ${JUNC.light.cost}`], ['גשר מעל כביש / מחלף', `${JUNC.over.cost} / ${JUNC.inter.cost}`], ['מחיקה מחזירה', num(Math.round(S.rule.refund * 100) + '%')]];
+  const i = S.income(s), rows = [['קבוע לכל יום', S.rule.base], ...(s.grant ? [['מענק מפרויקטים לאומיים', signed(s.grant)]] : []), [`${num(Math.round(i.trips * 10))} נסיעות טובות היום`, signed(i.extra)], ['תחזוקת כבישים ומסילות', signed(-i.keep)], ['ייכנס בסוף היום', signed(i.sum)], ['כביש מקומי / אזורי / מהיר, למשבצת', `${KIND[1].cost} / ${KIND[2].cost} / ${KIND[3].cost}`], ['מסילה, למשבצת', KIND[4].cost], ['בהר', `פי ${GROUND.hill}`], ['ליד שמורה', `פי ${S.rule.nearReserve}`], ...(S.rule.tunnels ? [['מנהרה', `פי ${GROUND.tunnel * s.tunnelCost}`]] : []), ['גשר מעל נחל', `כמו ${GROUND.bridge} משבצות`], ['מעגל / רמזור', `${JUNC.round.cost} / ${JUNC.light.cost}`], ['גשר מעל כביש / מחלף', `${JUNC.over.cost} / ${JUNC.inter.cost}`], ['מחיקה מחזירה', num(Math.round(S.rule.refund * 100) + '%')]];
   sheet('תקציב', `<p>נסיעה ליעד מועדף ובלי תחנות בדרך משלמת יותר. כל תחנה בדרך מורידה מהתשלום ומשביעות הרצון.</p><dl>${rows.map(r => `<dt>${r[0]}</dt><dd>${r[1]}</dd>`).join('')}</dl>`, [['סגור', close]]);
 };
 
@@ -82,11 +88,11 @@ function popup(x, y, items) {
 function openJunction(n, p) { const j = s.jl.get(n), cur = j.t, was = JUNC[cur].cost; popup(p.sx, p.sy, S.juncOptions(s.jx.get(n)).map(t => { const c = Math.max(0, JUNC[t].cost - was); return { i: t, l: JN[t], c: t === cur ? '✓' : c || 'חינם', on: t === cur, off: t !== cur && c > s.cash, f: () => { if (t !== cur) act(() => S.setJunc(s, n, t)); } }; })); say(j.fast ? 'על כביש מהיר אפשר רק גשר או מחלף' : j.pk > 1 ? 'הצומת הזה נסתם בשעות העומס' : j.pk > .6 ? 'הצומת מתחיל להתמלא' : 'הצומת זורם', 4000); }
 const endName = n => S.places(s).get(n)?.name || 'צומת';
 function openRoad(r, p) {
-  const l = S.busy(s, r), it = [], cur = () => s.roads.find(q => q.id === r.id); if (r.broken) { const c = S.fixCost(s, r); it.push({ i: 'fix', l: 'תיקון', c, off: c > s.cash, f: () => act(() => S.fix(s, cur())) }); }
+  const l = S.busy(s, r), it = [], cur = () => s.roads.find(q => q.id === r.id); if (r.broken) { const c = S.fixCost(s, r); it.push({ i: 'fix', l: 'תיקון', c, off: c > s.cash, f: () => { if (act(() => S.fix(s, cur()))) say('הכביש תוקן ונפתח לתנועה', 4000); } }); }
   if (r.k === RAIL) { if (r.trains < TRAINS.max) { const c = S.trainCost(r); it.push({ i: 'train', l: 'עוד רכבות', c, off: c > s.cash, f: () => act(() => S.addTrains(s, cur())) }); } }
   else { for (let k = r.k + 1; k <= 3; k++) { const c = S.upCost(s, r, k); it.push({ i: 'up' + k, l: ROAD[k].slice(5), c, off: c > s.cash, f: () => act(() => S.upgrade(s, cur(), k)) }); } if (r.k > 1 && !r.bus) { const c = S.busCost(s, r); it.push({ i: 'bus', l: 'נתיב אוטובוס', c, off: c > s.cash, f: () => act(() => S.addBus(s, cur())) }); } }
   it.push({ i: 'del', l: 'מחיקה', c: signed(S.refund(r)), f: () => act(() => S.remove(s, cur())) }); popup(p.sx, p.sy, it); mark = r;
-  say(`${ROAD[r.k]}${r.bus ? ' עם נתיב אוטובוסים' : ''}, ${endName(r.path[0])} – ${endName(r.path.at(-1))}: ` + (r.broken ? 'פגום' : S.stopped(s, r) ? 'חסום זמנית' : l < .05 ? 'כמעט ריק' : l < .7 ? 'זורם' : l < 1 ? 'כמעט מלא בשעות העומס' : r.k === RAIL ? 'צפוף, צריך עוד רכבות' : 'פקוק בשעות העומס'), 5000);
+  say(`${ROAD[r.k]}${r.bus ? ' עם נתיב אוטובוסים' : ''}, ${endName(r.path[0])} – ${endName(r.path.at(-1))}: ` + (r.broken ? 'הרוס, אי אפשר לנסוע בו. לחץ על "תיקון"' : S.stopped(s, r) ? 'חסום זמנית' : l < .05 ? 'כמעט ריק' : l < .7 ? 'זורם' : l < 1 ? 'כמעט מלא בשעות העומס' : r.k === RAIL ? 'צפוף, צריך עוד רכבות' : 'פקוק בשעות העומס'), 5000);
 }
 
 /* ----- מגע ----- */
@@ -106,10 +112,10 @@ const pts = new Map(); let pinch = null, down = null;
 let todo = null, planAt = 0; const planNow = () => { const f = todo, t = performance.now(); todo = null; if (f && (draft || down)) f(); planAt = performance.now() * 2 - t; };
 const plan = f => { todo = f; if (performance.now() >= planAt) planNow(); };
 cv.onpointerdown = e => {
-  try { cv.setPointerCapture(e.pointerId); } catch { /* מגע מדומה */ } const p = pos(e); pts.set(e.pointerId, p); goal = todo = null; hide(); $('info').innerHTML = '';
+  try { cv.setPointerCapture(e.pointerId); } catch { /* מגע מדומה */ } if (e.isPrimary) free(); const p = pos(e); pts.set(e.pointerId, p); goal = todo = null; hide(); $('info').innerHTML = '';
   if (pts.size === 2) { draft = down = hold = null; const [a, b] = [...pts.values()], mx = (a.sx + b.sx) / 2, my = (a.sy + b.sy) / 2; pinch = { d: Math.hypot(a.sx - b.sx, a.sy - b.sy), u: cam.u, wx: (mx - OX) / cam.u, wy: (my - OY) / cam.u }; return; } if (pts.size > 2) return;
   down = { p, moved: false, x: cam.x, y: cam.y }; const f = arrows.find(a => Math.hypot(a.x - p.sx, a.y - p.sy) < 28); if (f) { down.fly = f.o; return; }
-  if (tool > 0 && tool < 9) { const n = anchor(p); if (n >= 0) draft = { from: n, to: -1, path: null, p, trace: [p] }; return; } if (tool) return;
+  if (tool > 0 && tool < 9) { const n = anchor(p); if (n >= 0) draft = { from: n, to: -1, path: null, p, trace: [p] }; else say(tool === RAIL ? 'התחל את הגרירה מיישוב או מיעד' : 'התחל את הגרירה מיישוב, מיעד או מכביש קיים', 3000); return; } if (tool) return;
   const o = nearPlace(p); if (o) { hold = o; describe(o); } else { const r = nearSeg(p); if (r) down.road = r; }
 };
 cv.onpointermove = e => {
@@ -125,7 +131,7 @@ cv.onpointermove = e => {
 cv.onpointerup = cv.onpointercancel = e => {
   if (todo) planNow();
   const p = pos(e); pts.delete(e.pointerId); hold = null; if (pinch) { if (!pts.size) pinch = null; return; } if (!down) return; const d = draft, w = down; draft = down = null; if (e.type === 'pointercancel') return;
-  if (w.fly) { goal = { x: w.fly.x, y: w.fly.y, u: Math.max(20, Math.min(26, cam.u)) }; return; }
+  if (w.fly) { fly(w.fly); return; }
   if (w.road && w.moved) { const r = s.roads.find(q => q.id === w.road.id); if (!r || !w.shape || w.shape.path.join() === r.path.join()) say('אי אפשר להעביר את הכביש כאן', 1800); else act(() => S.reshape(s, r, w.shape)); return; }
   if (!w.moved) { tap(p); return; } if (!d) return;
   if (!d.snap || !d.path) { say(d.why || (d.snap ? 'אין מקום לכביש כזה' : tool === RAIL ? 'סיים ביישוב או ביעד' : 'סיים ביישוב, ביעד או על כביש קיים'), 2500); return; }
@@ -162,7 +168,6 @@ function drawRoad(r) {
   const p = r.path, c = heat(S.load(s, r)); if (r.wet) { g.strokeStyle = '#fff'; g.lineWidth = width(r) + .28 * R; for (let i = 1; i < p.length; i++) if (S.wet(p[i - 1], p[i])) { g.beginPath(); g.moveTo(X(p[i - 1]), Y(p[i - 1])); g.lineTo(X(p[i]), Y(p[i])); g.stroke(); } }
   g.strokeStyle = c; g.lineWidth = width(r); if (r.k === RAIL) { smooth(p); g.lineCap = 'butt'; g.setLineDash([.28 * R, .28 * R]); g.strokeStyle = '#fff'; g.lineWidth = width(r) * .55; smooth(p); g.setLineDash([]); g.lineCap = 'round'; } else { smooth(p); if (cam.u > 9) { if (r.k > 1) { g.strokeStyle = r.k === 3 ? '#ffd35c' : '#fafafa'; g.lineWidth = (r.k === 3 ? .09 : .06) * R; smooth(p); } if (r.bus) { g.strokeStyle = '#37c6d6'; g.lineWidth = .1 * R; g.setLineDash([.5 * R, .3 * R]); smooth(p); g.setLineDash([]); } } }
   if (r.tunnel) { g.strokeStyle = '#d8cdb8'; g.lineWidth = width(r) * 1.25; g.setLineDash([.18, .42]); g.lineCap = 'butt'; for (let i = 1; i < p.length; i++) if (S.TN[p[i]] || S.TN[p[i - 1]]) { g.beginPath(); g.moveTo(X(p[i - 1]), Y(p[i - 1])); g.lineTo(X(p[i]), Y(p[i])); g.stroke(); } g.setLineDash([]); g.lineCap = 'round'; }
-  if (S.stopped(s, r)) { const m = p[p.length >> 1]; g.save(); g.translate(X(m), Y(m)); g.scale(M, M); disc(0, 0, .5, '#fff'); disc(0, 0, .42, r.broken ? '#d92d20' : '#f0a400'); g.fillStyle = '#fff'; g.fillRect(-.24, -.07, .48, .14); g.restore(); }
 }
 function upperAt(n) { const j = s.junc[n], l = j.up.map(i => s.roads.find(r => r.id === i)).filter(Boolean); if (l.length < 2) return; const side = r => { const m = r.path[0] === n ? r.path[1] : r.path.at(-2); return [(X(n) + X(m)) / 2, (Y(n) + Y(m)) / 2]; }, [a, b] = l.map(side); g.lineCap = 'butt'; for (const [w, c] of [[width(l[0]) + .24 * R, '#fff'], [width(l[0]), heat(S.load(s, l[0]))]]) { g.beginPath(); g.moveTo(...a); g.quadraticCurveTo(X(n), Y(n), ...b); g.lineWidth = w; g.strokeStyle = c; g.stroke(); } g.lineCap = 'round'; }
 function trains() { for (const r of s.roads) if (r.k === RAIL && r.v > .05) for (let k = 0; k < r.trains; k++) { const n = r.path.length - 1; let t = (s.time * S.pace(s, r) * .5 / r.len + k * 2 / r.trains) % 2; if (t > 1) t = 2 - t; const f = Math.min(n - 1e-6, t * n), i = Math.floor(f), a = r.path[i], b = r.path[i + 1], q = f - i; g.save(); g.translate(X(a) + (X(b) - X(a)) * q, Y(a) + (Y(b) - Y(a)) * q); g.rotate(Math.atan2(Y(b) - Y(a), X(b) - X(a))); g.scale(R, R); g.fillStyle = '#fff'; g.beginPath(); g.roundRect(-.55, -.23, 1.1, .46, .18); g.fill(); g.fillStyle = '#c2185b'; g.beginPath(); g.roundRect(-.48, -.17, .96, .34, .13); g.fill(); g.restore(); } }
@@ -194,6 +199,34 @@ function terrain(d, u, x0, y0, x1, y1, see, SEA, lay) {
   for (let n = 0; n < N; n++) if (s.block[n] && see(X(n), Y(n))) disc(X(n), Y(n), .74, '#cfe8c9'); for (let n = 0; n < N; n++) if (s.block[n] && see(X(n), Y(n))) { const x = X(n), y = Y(n), k = (n * 7 % 5) / 12; disc(x - .2 + k, y - .12, .26, '#86c086'); disc(x + .22, y + .2 - k, .2, '#9ccf9a'); }
   if (S.BORDER.length) { g.strokeStyle = '#a03a5b'; g.lineWidth = .13 * R; g.setLineDash([.6 * R, .3 * R, .1 * R, .3 * R]); g.beginPath(); S.BORDER.forEach((q, i) => i ? g.lineTo(...q) : g.moveTo(...q)); g.stroke(); g.setLineDash([]); }
 }
+/* ----- פגעים ועבודות: כל אחד בצבע ובסימן משלו, עם תווית ----- */
+let tags = [];
+function badge(x, y, t, k) {
+  g.save(); g.translate(x, y); g.scale(k, k); disc(0, 0, .72, '#fff'); disc(0, 0, .6, FXCOL[t]); g.strokeStyle = '#fff'; g.lineWidth = .13; g.beginPath();
+  if (t === 'quake') { g.moveTo(-.27, -.27); g.lineTo(.27, .27); g.moveTo(.27, -.27); g.lineTo(-.27, .27); } else if (t === 'flood') for (const q of [-.2, .02, .24]) { g.moveTo(-.34, q); g.quadraticCurveTo(-.17, q - .17, 0, q); g.quadraticCurveTo(.17, q + .17, .34, q); }
+  else if (t === 'snow') for (let i = 0; i < 3; i++) { const a = i * Math.PI / 3; g.moveTo(-Math.cos(a) * .36, -Math.sin(a) * .36); g.lineTo(Math.cos(a) * .36, Math.sin(a) * .36); } else if (t === 'project') { g.moveTo(-.3, .28); g.lineTo(.3, .28); g.moveTo(-.18, .22); g.lineTo(0, -.34); g.lineTo(.18, .22); } else if (t === 'strike') { g.moveTo(-.12, -.26); g.lineTo(-.12, .26); g.moveTo(.12, -.26); g.lineTo(.12, .26); } else { g.moveTo(0, -.32); g.lineTo(0, .08); g.moveTo(0, .3); g.lineTo(0, .31); }
+  g.stroke(); g.restore();
+}
+function troubles(now) {
+  tags = []; const on = t => s.fx.some(f => f.t === t), pulse = still ? .5 : .5 + .5 * Math.sin(now / 260), flood = on('flood'), snow = on('snow');
+  const halo = (r, c, a, w) => { g.globalAlpha = a; g.strokeStyle = c; g.lineWidth = width(r) + w * R; smooth(r.path); g.globalAlpha = 1; };
+  for (const p of S.region.projects || []) { if (s.offers[p.id] !== 'yes') continue; const w = s.fx.some(f => f.id === p.id), b = p.boost, c = w ? FXCOL.project : '#2f8f5b'; if (!b) continue;
+    g.strokeStyle = c; g.lineWidth = .16 * R; g.setLineDash(w ? [.5 * R, .4 * R] : []); let o; if (b.line) { const l = S.P(b.line); if (!w) g.strokeStyle = '#1f7fc4'; g.lineWidth = .24 * R; curve(l); o = l[l.length >> 1]; } else { o = S.at(b.lat, b.lon); g.globalAlpha = w ? .12 : .07; disc(...o, b.km / S.region.km, c); g.globalAlpha = .8; g.strokeStyle = c; g.stroke(); g.globalAlpha = 1; } g.setLineDash([]);
+    if (w) badge(...o, 'project', M); tags.push([w ? `עבודות: ${p.name}` : p.name + (b.mul ? `, +${Math.round((b.mul - 1) * 100)}% קיבולת` : ''), o[0], o[1] + (w ? .8 * M : 0), w ? '#a86400' : '#1f6b42']); }
+  for (const r of s.roads) {
+    const m = r.path[r.path.length >> 1], t = r.broken ? 'quake' : r.until > s.time ? (flood && r.wet && r.k < 2 ? 'flood' : 'crash') : r.k === RAIL ? (on('strike') ? 'strike' : '') : snow && r.hill && !r.tunnel ? 'snow' : ''; if (!t) continue;
+    if (t === 'quake') { halo(r, '#d92d20', .25 + .35 * pulse, 1); halo(r, '#fff', 1, .14); g.strokeStyle = '#d92d20'; g.lineWidth = width(r) + .06 * R; g.lineCap = 'butt'; g.setLineDash([.55 * R, .4 * R]); smooth(r.path); g.setLineDash([]); g.lineCap = 'round'; }
+    else halo(r, FXCOL[t], t === 'snow' ? .4 : .3 + .25 * pulse, t === 'snow' ? .5 : .75);
+    badge(X(m), Y(m), t, M * (t === 'quake' ? 1.15 + .12 * pulse : t === 'snow' ? .7 : 1)); if (t !== 'snow') tags.push([{ quake: 'הרוס: לחץ לתיקון', flood: 'מוצף', crash: 'תאונה', strike: 'שביתה' }[t], X(m), Y(m) + .8 * M, FXCOL[t]]);
+  }
+  for (const f of s.fx) if (f.t === 'festival' && f.x !== undefined) { g.strokeStyle = FXCOL.festival; g.lineWidth = .16 * M; g.globalAlpha = .4 + .6 * pulse; g.beginPath(); g.arc(f.x, f.y, (1.15 + .2 * pulse) * M, 0, 7); g.stroke(); g.globalAlpha = 1; tags.push(['אירוע גדול', f.x, f.y - 1.9 * M, FXCOL.festival]); }
+  if (boom) { const a = (now - boom.at) / 3500; if (a >= 1) boom = null; else if (a >= 0) { g.strokeStyle = FXCOL[boom.t]; g.lineWidth = .2 * M; for (const k of [0, .33, .66]) { const q = (a * 2 + k) % 1; g.globalAlpha = (1 - q) * (1 - a); g.beginPath(); g.arc(boom.o.x, boom.o.y, (1 + q * 4.5) * M, 0, 7); g.stroke(); } g.globalAlpha = 1; } }
+}
+function weather(now) { // גשם בשיטפון ושלג בהרים, קל ומעל המפה
+  const rain = s.fx.some(f => f.t === 'flood'), snow = !rain && s.fx.some(f => f.t === 'snow'); if (still || !rain && !snow) return; const t = now / 1000; g.beginPath();
+  for (let i = 0; i < 46; i++) { const v = rain ? 420 + i % 5 * 60 : 45 + i % 5 * 12, x = (i * 97.3 + (snow ? Math.sin(t + i) * 12 : -t * 60)) % CW, y = (i * 61.7 + t * v) % CH, q = x < 0 ? x + CW : x; if (rain) { g.moveTo(q, y); g.lineTo(q - 3, y + 13); } else { g.moveTo(q + 2.4, y); g.arc(q, y, 2.4, 0, 7); } }
+  if (rain) { g.strokeStyle = '#1f7fc466'; g.lineWidth = 1.5; g.stroke(); } else { g.fillStyle = '#9db4cf'; g.fill(); }
+}
 function draw(now) {
   if (goal) { for (const k of ['x', 'y', 'u']) cam[k] += (goal[k] - cam[k]) * .1; clampCam(); if (Math.hypot(goal.x - cam.x, goal.y - cam.y) < .1 && Math.abs(goal.u - cam.u) < .2) goal = null; }
   view(); const u = cam.u, d = cv.width / CW, x0 = -OX / u, y0 = -OY / u, x1 = x0 + CW / u, y1 = y0 + CH / u, see = (x, y, m = 2) => x > x0 - m && x < x1 + m && y > y0 - m && y < y1 + m, SEA = '#d3e8f3'; M = Math.max(1, 14 / u); R = Math.max(1, 12 / u);
@@ -205,6 +238,7 @@ function draw(now) {
   const moving = down && down.shape ? down.road : null; if (mark && s.roads.some(r => r.id === mark.id)) { g.strokeStyle = '#ffd35c'; g.lineWidth = width(mark) + .34 * R; smooth(mark.path); }
   for (const rail of [false, true]) for (const r of s.roads) if ((r.k === RAIL) === rail) { if (moving && r.id === moving.id) g.globalAlpha = .25; drawRoad(r); g.globalAlpha = 1; }
   if (moving) { g.strokeStyle = down.shape.cost <= s.cash ? INK : '#d92d20'; g.lineWidth = width(moving); smooth(down.shape.path); }
+  troubles(now);
   for (const [n, j] of s.jl) { const x = X(n), y = Y(n), c = heat(j.l); if (!see(x, y)) continue; if (j.t === 'over') { upperAt(n); continue; } g.save(); g.translate(x, y); g.scale(R, R); if (j.t === 'plain') { disc(0, 0, .24, c); if (j.pk > .9) { g.lineWidth = .07; g.strokeStyle = '#d92d20'; g.beginPath(); g.arc(0, 0, .55, 0, 7); g.stroke(); } } else { disc(0, 0, j.t === 'inter' ? .6 : .42, '#fafafa'); g.lineWidth = .14; g.strokeStyle = c; g.beginPath(); g.arc(0, 0, j.t === 'inter' ? .6 : .42, 0, 7); g.stroke(); if (j.t === 'round') disc(0, 0, .13, c); else if (j.t === 'light') ['#d92d20', '#f0b400', '#22a35a'].forEach((q, i) => disc(0, -.2 + i * .2, .085, q)); else { g.beginPath(); g.moveTo(-.6, 0); g.lineTo(.6, 0); g.moveTo(0, -.6); g.lineTo(0, .6); g.stroke(); } } g.restore(); }
   if (u >= 9) for (const c of cars) { const p = carAt(c); if (!see(p.x, p.y)) continue; g.save(); g.translate(p.x, p.y); g.rotate(p.r); g.scale(R, R); g.translate(0, .08); g.fillStyle = '#fff'; g.beginPath(); g.roundRect(-.22, -.135, .44, .27, .1); g.fill(); g.fillStyle = c.col; g.beginPath(); g.roundRect(-.18, -.1, .36, .2, .07); g.fill(); g.restore(); }
   trains(); for (const q of S.GATES) { const on = s.open.includes(q.name), full = on && (s.gateV?.[q.name] || 0) > q.cap; g.save(); g.translate(q.x, q.y); g.scale(M, M); g.fillStyle = '#fff'; g.strokeStyle = full ? '#d92d20' : on ? '#a03a5b' : '#b9bec6'; g.lineWidth = .12; g.beginPath(); g.roundRect(-.5, -.5, 1, 1, .2); g.fill(); g.stroke(); g.beginPath(); g.moveTo(-.28, .25); g.lineTo(-.28, -.1); if (on) g.lineTo(.2, -.34); else { g.moveTo(-.28, -.1); g.lineTo(.3, -.1); } g.stroke(); g.restore(); }
@@ -217,16 +251,21 @@ function draw(now) {
   g.setTransform(d, 0, 0, d, 0, 0); g.textAlign = 'center'; g.textBaseline = 'middle'; g.direction = 'rtl';
   if (u > 8) { const used = [], put = (t, x, y, font, col) => { if (x < -60 || y < -20 || x > CW + 60 || y > CH + 20) return; g.font = font; const w = g.measureText(t).width / 2 + 2; if (used.some(q => Math.abs(q.x - x) < q.w + w && Math.abs(q.y - y) < 14)) return; used.push({ x, y, w }); g.lineWidth = 3.5; g.strokeStyle = '#fafafad9'; g.strokeText(t, x, y); g.fillStyle = col; g.fillText(t, x, y); }, F = 'Rubik,system-ui,sans-serif';
     for (const t of [...s.towns].sort((a, b) => b.pop - a.pop)) put(t.name, OX + t.x * u, OY + (t.y + 1.05 * M) * u + 10, `600 13px ${F}`, INK); if (u > 14) for (const t of s.spots) put(t.name, OX + t.x * u, OY + (t.y + .85 * M) * u + 9, `12px ${F}`, COL[t.use]); if (u > 11) for (const i of s.reserves) { const v = S.RESERVES[i]; put(v.name, OX + v.x * u, OY + v.y * u, `600 12px ${F}`, '#2c6b34'); } if (u > 11) for (const q of S.GATES) if (s.open.includes(q.name)) put(q.name, OX + q.x * u, OY + (q.y - .7 * M) * u - 9, `600 12px ${F}`, '#a03a5b'); }
+  weather(now); g.font = '700 13px Rubik,system-ui,sans-serif'; for (const [t, tx, ty, c] of tags) { const w = g.measureText(t).width + 14, x = OX + tx * u, y = OY + ty * u + 12; if (x < -w || x > CW + w || y < -20 || y > CH + 20) continue; g.fillStyle = c; g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.roundRect(x - w / 2, y - 11, w, 22, 11); g.fill(); g.stroke(); g.fillStyle = '#fff'; g.fillText(t, x, y + 1); }
   arrows = []; fresh = fresh.filter(f => { const x = OX + f.o.x * u, y = OY + f.o.y * u; if (x > 10 && y > 10 && x < CW - 10 && y < CH - 10) return false; if (now > f.until) return false; const a = { o: f.o, x: Math.max(30, Math.min(CW - 30, x)), y: Math.max(30, Math.min(CH - 70, y)) }; while (arrows.some(q => Math.hypot(q.x - a.x, q.y - a.y) < 50)) a.y = a.y > 90 ? a.y - 52 : a.y + 104; arrows.push(a); const t = Math.atan2(y - a.y, x - a.x), c = f.o.use ? COL[f.o.use] : HOME; g.fillStyle = c; g.beginPath(); g.moveTo(a.x + Math.cos(t) * 29, a.y + Math.sin(t) * 29); g.arc(a.x, a.y, 21, t + .55, t - .55 + 6.283); g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 2; g.stroke(); if (f.o.use) icon(f.o.use, a.x, a.y, 21); else { g.fillStyle = '#fff'; g.beginPath(); g.moveTo(a.x - 9, a.y); g.lineTo(a.x, a.y - 9); g.lineTo(a.x + 9, a.y); g.lineTo(a.x + 6, a.y); g.lineTo(a.x + 6, a.y + 8); g.lineTo(a.x - 6, a.y + 8); g.lineTo(a.x - 6, a.y); g.fill(); } return true; });
   const tag = (t, p, good) => { g.font = '700 20px Rubik,system-ui,sans-serif'; g.direction = 'ltr'; const w = Math.max(88, g.measureText(t).width + 24), x = Math.max(w / 2 + 4, Math.min(CW - w / 2 - 4, p.sx)), y = p.sy > 110 ? p.sy - 72 : p.sy + 72; g.fillStyle = good ? INK : '#d92d20'; g.beginPath(); g.roundRect(x - w / 2, y - 20, w, 40, 20); g.fill(); g.fillStyle = '#fff'; g.fillText(t, x, y + 1); };
   if (live) tag(`${draft.cost} / ${Math.floor(s.cash)}`, draft.p, ok); else if (moving && down.shape.cost && down.p1) tag(`${down.shape.cost} / ${Math.floor(s.cash)}`, down.p1, down.shape.cost <= s.cash);
 }
 const FX = { flood: 'שיטפון', snow: 'שלג', crash: 'תאונה', quake: 'רעידת אדמה', strike: 'שביתת רכבות', festival: 'אירוע גדול', project: 'עבודות' };
+const FXCOL = { flood: '#1f7fc4', snow: '#6f8fb3', crash: '#d98200', quake: '#d92d20', strike: '#5b6472', festival: '#7d3cb5', project: '#d98200' };
+const fxName = f => f.t === 'project' ? S.region.projects.find(p => p.id === f.id)?.name : f.name, fxSpot = f => f.t === 'project' ? S.projectInfo(s, S.region.projects.find(p => p.id === f.id)).o : f.x === undefined ? null : f;
+$('fx').onpointerdown = e => { const f = s.fx[e.target.closest('button')?.dataset.i]; if (!f) return; const o = fxSpot(f); if (o) fly(o); say(f.t === 'project' ? S.projectInfo(s, S.region.projects.find(p => p.id === f.id)).lines[0] || fxName(f) : EVENTS[f.t].text.replace('%', f.name || ''), 7000); };
 function news() {
   for (const n of s.news.splice(0)) {
     if (n.kind === 'grown') say(`${n.o.name} גדלה: עכשיו ${LEVEL[S.level(n.o)]}, עד ${S.limit(n.o)} חיבורים`, 3500);
     else if (n.kind === 'rail') { say('הקווים מתמלאים. מעכשיו אפשר לבנות מסילות רכבת, בין יישובים ויעדים', 8000); ui(); }
-    else if (n.kind === 'event') { say(n.text, 7000); if (n.o) fresh.push({ o: n.o, until: performance.now() + 20000 }); }
+    else if (n.kind === 'built') { if (s.ask) say(n.text, 7000); else built(n.id); }
+    else if (n.kind === 'event') { say(n.text, 9000); if (n.o) { fresh.push({ o: n.o, until: performance.now() + 20000 }); if (n.t) boom = { o: n.o, t: n.t, at: performance.now() }; } if (n.t === 'quake' && !still) cv.animate([0, -7, 6, -5, 5, -3, 2, 0].map(x => ({ transform: `translate(${x}px,${-x / 2}px)` })), { duration: 900 }); }
     else { fresh.push({ o: n.o, until: performance.now() + 40000 }); if (!n.quiet) say(n.o.use ? `נפתח: ${n.o.name}, ${NAME[n.o.use]}. ${n.o.fact}` : `נפתח: ${n.o.name}. ${/^\d/.test(n.o.year) ? 'הקמה: ' + n.o.year : n.o.year}. ${n.o.fact}`, 8000); }
   }
 }
@@ -235,7 +274,7 @@ function frame(now) {
   const real = Math.min(.05, (now - last) / 1000); last = now;
   if (!paused && !sheetOn && !document.hidden) { const dt = real * speed; S.step(s, dt); spawn(dt); drive(dt); news(); if (S.rule.undo < 40 && undo.length && s.time - undo.at(-1).time > 14) { undo = []; ui(); } if (s.days > paidDays) { paidDays = s.days; gain = now + 2500; } if (s.ask) asked(); }
   if (now > sayT && $('say').textContent) $('say').textContent = '';
-  if (now > uiT) { uiT = now + 200; $('cash').textContent = gain && now < gain && s.last ? `${Math.floor(s.cash)} (${s.last.sum < 0 ? '' : '+'}${s.last.sum})` : Math.floor(s.cash); $('sat').textContent = Math.round(s.sat * 100) + '%'; $('day').textContent = Math.floor(s.time / DAY) + 1; const b = (s.sat - .5) * 9; $('mouth').setAttribute('d', `M8 ${15 - b * .3}q4 ${b} 8 0`); const h = S.hour(s), a = h / 12 * Math.PI * 2, dark = S.night(h); $('hand').setAttribute('d', `M12 12L${12 + Math.sin(a) * 6.5} ${12 - Math.cos(a) * 6.5}`); $('dial').setAttribute('fill', dark ? INK : '#fff'); $('hand').setAttribute('stroke', dark ? '#fff' : INK); strip(); $('fx').innerHTML = s.fx.map(f => `<span>${FX[f.t]}${f.name ? ': ' + esc(f.name) : ''}, עוד ${Math.max(1, Math.ceil((f.until - s.time) / DAY * 24))} שעות</span>`).join(''); }
+  if (now > uiT) { uiT = now + 200; $('cash').textContent = gain && now < gain && s.last ? `${Math.floor(s.cash)} (${s.last.sum < 0 ? '' : '+'}${s.last.sum})` : Math.floor(s.cash); $('sat').textContent = Math.round(s.sat * 100) + '%'; $('day').textContent = Math.floor(s.time / DAY) + 1; const b = (s.sat - .5) * 9; $('mouth').setAttribute('d', `M8 ${15 - b * .3}q4 ${b} 8 0`); const h = S.hour(s), a = h / 12 * Math.PI * 2, dark = S.night(h); $('hand').setAttribute('d', `M12 12L${12 + Math.sin(a) * 6.5} ${12 - Math.cos(a) * 6.5}`); $('dial').setAttribute('fill', dark ? INK : '#fff'); $('hand').setAttribute('stroke', dark ? '#fff' : INK); strip(); const html = s.fx.map((f, i) => { const n = fxName(f); return `<button data-i="${i}" style="--c:${FXCOL[f.t]}">${FX[f.t]}${n ? ': ' + esc(n) : ''}, עוד ${Math.max(1, Math.ceil((f.until - s.time) / DAY * 24))} שעות</button>`; }).join(''); if (html !== chips) $('fx').innerHTML = chips = html; }
   if (now > saveT) { saveT = now + 15000; if (connected) save(); }
   if (todo && performance.now() >= planAt) planNow(); draw(now); requestAnimationFrame(frame);
 }

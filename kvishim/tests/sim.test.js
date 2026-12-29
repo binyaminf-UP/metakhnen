@@ -74,3 +74,18 @@ describe('שלב', () => {
   it('בקפריסין אין רכבת גם אחרי זמן רב', () => { const S = sims.cyprus, s = S.fresh(1); s.time = 400; S.step(s, .25); expect(s.rail).toBe(false); });
   it('כל האירועים והפרויקטים רצים בלי שגיאה', () => { for (const S of Object.values(sims)) { const s = rich(S); for (const o of S.all(s).slice(1)) lay(S, s, S.all(s)[0].n, o.n); for (const e of ['flood', 'snow', 'crash', 'quake', 'strike', 'festival']) S.trouble(s, e); for (const p of S.region.projects) { s.ask = { t: 'offer', offer: p.id }; S.decide(s, true); } s.risk = 0; for (let i = 0; i < 4 * 40 * 5; i++) { s.ask = null; s.risk = 0; S.step(s, .25); } for (const p of S.region.projects) if (p.gate) expect(s.open).toContain(p.gate); expect(s.roads.some(r => r.broken)).toBe(false); } });
 });
+
+describe('משוב על אירועים ופרויקטים', () => {
+  const net = (S, seed = 1) => { const s = rich(S, seed); for (const o of S.all(s).slice(1)) lay(S, s, S.all(s)[0].n, o.n); return s; };
+  it('רעידת אדמה: הכביש ההרוס מזוהה בשם ובמקום, והתיקון מסיר אותה', () => {
+    const s = net(C); while (s.roads.length < 6) { const l = C.all(s); let ok = false; for (const a of l) for (const b of l) if (!ok && a !== b && lay(C, s, a.n, b.n).path) ok = true; if (!ok) break; }
+    s.news = []; expect(C.trouble(s, 'quake')).toBe('quake'); const n = s.news[0], r = s.roads.find(q => q.broken); expect(n.text).toMatch(/ – |ליד /); expect(n.text).not.toContain('צומת'); expect(r.path.some(m => C.X(m) === n.o.x && C.Y(m) === n.o.y)).toBe(true);
+    s.cash = 1e6; expect(C.fix(s, r)).toBe(true); C.step(s, .25); expect(s.fx.some(f => f.t === 'quake')).toBe(false);
+  });
+  it('אירוע שנגמר מדווח מה קרה', () => { const S = sims.cyprus, s = rich(S); for (const n of S.region.first.flat()) S.addPlace(s, n); expect(S.trouble(s, 'festival')).toBe('festival'); s.news = []; s.fx[0].until = s.time + .1; S.step(s, .25); expect(s.news.some(n => n.text?.includes('נגמר') && n.text.includes('שביעות הרצון'))).toBe(true); });
+  it('המוביל ההפוך: המענק נספר ומוצג מול ההשקעה', () => {
+    const S = sims.north, s = net(S), p = S.region.projects.find(q => q.id === 'carrier'); s.phase = 1; s.cash = 1e6; s.nextEvent = 1e9; s.ask = { t: 'offer', offer: p.id }; S.decide(s, true); expect(S.projectInfo(s, p).state).toBe('work');
+    s.offers.carmel = 'no'; for (let i = 0; i < 40 * 4 * 5; i++) { s.ask = null; s.risk = 0; S.step(s, .25); } const i = S.projectInfo(s, p); expect(i.state).toBe('done'); expect(s.proj.carrier.got).toBeGreaterThan(0); expect(s.proj.carrier.got % 8).toBe(0); expect(i.lines.join()).toContain(`${s.proj.carrier.got} מתוך 70`);
+  });
+  it('פרויקט שאושר בגרסה קודמת, בלי נתונים שמורים, לא נשבר', () => { for (const S of Object.values(sims)) { const s = net(S); for (const p of S.region.projects || []) { s.offers[p.id] = 'yes'; delete s.proj[p.id]; expect(S.projectInfo(s, p).state).toBe('done'); } } });
+});
