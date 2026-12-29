@@ -10,6 +10,7 @@ export function play(S, seed, smart, days = 34) {
       if (!did) break;
     }
     for (const r of s.roads) if (r.broken) S.fix(s, r);
+    if (smart) { const p = S.choices(s).find(q => q.cost <= s.cash - 5 && (q.stopSat || q.grant || q.boost || q.bus || q.gate || q.tunnelCost || q.keepMul && S.upkeep(s) > 25 || q.juncMul && [...s.jl.values()].some(j => j.pk > 1) || (q.railMul || q.railCost) && s.rail)); if (p) S.promote(s, p.id); }
     if (smart === true && S.rule.floodAll) for (const r of [...s.roads].sort((a, b) => b.pk - a.pk)) if (r.wet && !r.dry && S.dryCost(r) < spare() - 15) { S.addDry(s, r); break; }
     const hot = s.roads.filter(r => S.busy(s, r) > .85).sort((a, b) => S.busy(s, b) - S.busy(s, a));
     for (const r of hot.slice(0, 3)) { if (r.k === 4) { if (smart && r.trains < S.trainsMax && S.trainCost(r) < spare()) S.addTrains(s, r); continue; } if (r.k < 3 && S.upCost(s, r, r.k + 1) < spare()) { S.upgrade(s, r, r.k + 1); break; } if (smart && r.k > 1 && !r.bus && S.busCost(s, r) < spare()) { S.addBus(s, r); break; } }
@@ -28,7 +29,7 @@ export function play(S, seed, smart, days = 34) {
     }
   };
   while (S.day(s) < days) {
-    if (s.ask) { const t = s.ask.t; if (t === 'fail') { log.fail = S.day(s); break; } if (t === 'offer') { S.decide(s, smart); continue; } log[t] = S.day(s); if (t === 'done') { s.ask = null; break; } S.go(s); }
+    if (s.ask) { const t = s.ask.t; if (t === 'fail') { log.fail = S.day(s); break; } log[t] = S.day(s); if (t === 'done') { s.ask = null; break; } S.go(s); }
     S.step(s, .25); if (s.time >= next) { next = s.time + 10; act(); } if (Math.abs(S.day(s) % 3) < .007) { log.cash.push(Math.round(s.cash)); log.sat.push(Math.round(s.sat * 100)); }
   }
   log.s = s; return log;
