@@ -31,10 +31,11 @@ export default defineConfig({
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
         navigateFallback: BASE + 'index.html',
+        navigateFallbackDenylist: [/\/kvishim(\/|$)/],
       },
     }),
   ],
   test: {
-    include: ['tests/**/*.test.ts'],
+    include: ['tests/**/*.test.ts', 'kvishim/tests/**/*.test.js'],
   },
 } as any);
