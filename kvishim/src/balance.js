@@ -16,7 +16,7 @@ export const JUNC = {
   over: { delay: 0, cap: 1e9, cost: 20 },
   inter: { delay: 0.1, cap: 150, cost: 40 },
 };
-export const GROUND = { hill: 2, peak: 8, tunnel: 12, bridge: 3 };
+export const GROUND = { hill: 2, peak: 8, tunnel: 12, bridge: 3, dry: 9 };
 export const BUS = { cap: 1.5, cost: 1.2, keep: 0.05 }; // נתיב אוטובוסים על כביש אזורי או מהיר
 export const TRAINS = { max: 3, cost: 1.5 }; // הוספת רכבות לקו: מכפילה את הקיבולת
 
@@ -40,6 +40,6 @@ export const RULES = {
   satMin: 0.4, risk: 1, calm: 8, // סף שביעות רצון, קצב עליית סיכון הפסילה, קצב הירידה
   deadline: 0, lateRisk: 14, // יום היעד לסיום השלב (0 = בלי), וכמה סיכון מצטבר בכל יום איחור
   events: 0, // אירועים ליום בשלב הפיתוח
-  nearReserve: 1.5, noRail: false, railDay: 5, railCap: 1, reserveAnger: 0, tunnels: false,
+  nearReserve: 1.5, noRail: false, railDay: 5, railCap: 1, railCost: 1, railSpeed: 1, trainsMax: 0, ferry: false, floodAll: false, reserveAnger: 0, tunnels: false,
   baseSat: 0.6, baseHold: 2, finalSat: 0.6, finalHold: 3,
 };
