@@ -69,11 +69,11 @@ describe('שלב', () => {
   it('הודעת "מבוסס", המשך, הודעת "סיימת", ואז אין יישובים חדשים', () => {
     const s = C.fresh(1); s.plan = []; s.cash = 1e6; const l = () => C.all(s), join = () => { for (const o of l()) if (!C.joined(s, o)) for (const q of l()) if (q !== o && lay(C, s, o.n, q.n).path) break; }; join(); s.hold = 5; s.sat = .9; for (const t of s.towns) t.sat = .9;
     for (let i = 0; i < 9999 && !s.ask; i++) { s.sat = .9; for (const t of s.towns) t.sat = .9; C.step(s, .25); } expect(s.ask.t).toBe('base'); expect(s.stars).toBe(1); C.go(s); expect(s.plan.flatMap(p => p[1])).toHaveLength(C.region.second.flat().length);
-    s.plan = []; lay(C, s, node(C, s, 'פתח תקווה'), node(C, s, 'רחובות'), RAIL); s.offers = { ayalon: 'no' }; s.hold = 5; for (let i = 0; i < 9999 && !s.ask; i++) { for (const t of s.towns) t.sat = .9; C.step(s, .25); } expect(s.ask.t).toBe('done'); expect(s.phase).toBe(2); expect(s.plan).toHaveLength(0); expect(s.stars).toBeGreaterThan(1);
+    s.plan = []; lay(C, s, node(C, s, 'פתח תקווה'), node(C, s, 'רחובות'), RAIL); s.hold = 5; for (let i = 0; i < 9999 && !s.ask; i++) { for (const t of s.towns) t.sat = .9; C.step(s, .25); } expect(s.ask.t).toBe('done'); expect(s.phase).toBe(2); expect(s.plan).toHaveLength(0); expect(s.stars).toBeGreaterThan(1);
   });
   it('סיכון של 100% פוסל את השלב', () => { const s = C.fresh(1); s.risk = 99.99; s.sat = 0; for (const t of s.towns) t.sat = 0; C.step(s, 1); expect(s.ask.t).toBe('fail'); });
   it('בקפריסין אין רכבת גם אחרי זמן רב', () => { const S = sims.cyprus, s = S.fresh(1); s.time = 400; S.step(s, .25); expect(s.rail).toBe(false); });
-  it('כל האירועים והפרויקטים רצים בלי שגיאה', () => { for (const S of Object.values(sims)) { const s = rich(S); for (const o of S.all(s).slice(1)) lay(S, s, S.all(s)[0].n, o.n); for (const e of ['flood', 'snow', 'crash', 'quake', 'strike', 'festival']) S.trouble(s, e); for (const p of S.region.projects) { s.ask = { t: 'offer', offer: p.id }; S.decide(s, true); } s.risk = 0; for (let i = 0; i < 4 * 40 * 5; i++) { s.ask = null; s.risk = 0; S.step(s, .25); } for (const p of S.region.projects) if (p.gate) expect(s.open).toContain(p.gate); expect(s.roads.some(r => r.broken)).toBe(false); } });
+  it('כל האירועים והפרויקטים רצים בלי שגיאה', () => { for (const S of Object.values(sims)) { const s = rich(S); for (const o of S.all(s).slice(1)) lay(S, s, S.all(s)[0].n, o.n); for (const e of ['flood', 'snow', 'crash', 'quake', 'strike', 'festival']) S.trouble(s, e); s.phase = 1; s.nextEvent = 1e9; for (const p of S.PLACES) S.addPlace(s, p.name); while (S.choices(s).length) S.promote(s, S.choices(s)[0].id); s.risk = 0; for (let i = 0; i < 4 * 40 * 5; i++) { s.ask = null; s.risk = 0; S.step(s, .25); } for (const p of S.region.projects) if (p.gate) expect(s.open).toContain(p.gate); expect(s.roads.some(r => r.broken)).toBe(false); } });
 });
 
 describe('משוב על אירועים ופרויקטים', () => {
@@ -85,8 +85,8 @@ describe('משוב על אירועים ופרויקטים', () => {
   });
   it('אירוע שנגמר מדווח מה קרה', () => { const S = sims.cyprus, s = rich(S); for (const n of S.region.first.flat()) S.addPlace(s, n); expect(S.trouble(s, 'festival')).toBe('festival'); s.news = []; s.fx[0].until = s.time + .1; S.step(s, .25); expect(s.news.some(n => n.text?.includes('נגמר') && n.text.includes('שביעות הרצון'))).toBe(true); });
   it('המוביל ההפוך: המענק נספר ומוצג מול ההשקעה', () => {
-    const S = sims.north, s = net(S), p = S.region.projects.find(q => q.id === 'carrier'); s.phase = 1; s.cash = 1e6; s.nextEvent = 1e9; s.ask = { t: 'offer', offer: p.id }; S.decide(s, true); expect(S.projectInfo(s, p).state).toBe('work');
-    s.offers.carmel = 'no'; for (let i = 0; i < 40 * 4 * 5; i++) { s.ask = null; s.risk = 0; S.step(s, .25); } const i = S.projectInfo(s, p); expect(i.state).toBe('done'); expect(s.proj.carrier.got).toBeGreaterThan(0); expect(s.proj.carrier.got % 8).toBe(0); expect(i.lines.join()).toContain(`${s.proj.carrier.got} מתוך 70`);
+    const S = sims.north, s = net(S), p = S.region.projects.find(q => q.id === 'carrier'); s.phase = 1; s.cash = 1e6; s.nextEvent = 1e9; S.promote(s, p.id); expect(S.projectInfo(s, p).state).toBe('work');
+    for (let i = 0; i < 40 * 4 * 5; i++) { s.ask = null; s.risk = 0; S.step(s, .25); } const i = S.projectInfo(s, p); expect(i.state).toBe('done'); expect(s.proj.carrier.got).toBeGreaterThan(0); expect(s.proj.carrier.got % 8).toBe(0); expect(i.lines.join()).toContain(`${s.proj.carrier.got} מתוך 70`);
   });
   it('פרויקט שאושר בגרסה קודמת, בלי נתונים שמורים, לא נשבר', () => { for (const S of Object.values(sims)) { const s = net(S); for (const p of S.region.projects || []) { s.offers[p.id] = 'yes'; delete s.proj[p.id]; expect(S.projectInfo(s, p).state).toBe('done'); } } });
 });
@@ -107,3 +107,11 @@ describe('מנגנוני השלבים 6 – 8', () => {
   });
 });
 
+describe('פרויקטים לאומיים', () => {
+  it('נפתחים בהדרגה, עד שלושה בבת אחת, ובלי עצירה או קנס', () => { for (const S of Object.values(sims)) {
+    const s = rich(S); expect(S.region.projects.length).toBeGreaterThan(3); expect(S.choices(s)).toEqual([]); s.phase = 1; s.cash = 0; expect(S.choices(s)).toHaveLength(2); const id = S.choices(s)[0].id; expect(S.promote(s, id)).toBe(false); expect(s.risk).toBe(0); expect(S.choices(s)[0].id).toBe(id);
+    for (const p of S.PLACES) S.addPlace(s, p.name); s.cash = 1e6; for (let i = 0; i < 9 && S.choices(s).length; i++) { expect(S.choices(s).length).toBeLessThan(4); expect(S.promote(s, S.choices(s)[0].id)).toBe(true); } expect(S.later(s)).toBe(0); expect(Object.keys(s.proj)).toHaveLength(S.region.projects.length); expect(s.ask).toBe(null); } });
+  it('שמירה ישנה: הצעה פתוחה וגם פרויקט שנדחה חוזרים לרשימה', () => { const S = sims.north, s = rich(S); s.phase = 1; s.offers = { carrier: 'asked', carmel: 'no' }; s.ask = { t: 'offer', offer: 'carrier' }; delete s.told; const t = S.unpack(JSON.parse(JSON.stringify(S.pack(s)))); expect(t.ask).toBe(null); expect(S.choices(t).map(p => p.id)).toEqual(['carrier', 'carmel']); S.step(t, 40); });
+  it('לכל פרויקט כללי יש השפעה', () => { const S = sims.center, s = rich(S), end = id => { for (const p of S.PLACES) S.addPlace(s, p.name); if (!s.roads.length) for (const o of S.all(s).slice(1)) lay(S, s, S.all(s)[0].n, o.n); s.phase = 1; s.offers = Object.fromEntries(S.region.projects.filter(p => p.id !== id).map(p => [p.id, 'yes'])); s.cash = 1e6; s.nextEvent = 1e9; expect(S.promote(s, id)).toBe(true); for (let i = 0; i < 400; i++) { s.ask = null; s.risk = 0; S.step(s, .25); } };
+    end('smart'); expect(s.juncMul).toBe(1.3); end('stations'); expect(S.good({ ok: true, t: 1, ideal: 1, stops: 2, ease: s.stopSat })).toBeGreaterThan(S.good({ ok: true, t: 1, ideal: 1, stops: 2 })); const k = S.upkeep(s); end('depot'); expect(S.upkeep(s)).toBeLessThan(k); expect(s.proj.depot.got).toBeGreaterThan(0); end('electric'); expect(s.railMul).toBe(1.4); });
+});
