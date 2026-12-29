@@ -3,6 +3,7 @@ import { REGIONS } from './regions.js';
 import { FOLK, EVENTS } from './content.js';
 import { DAY, KIND, RAIL, JUNC, GROUND, BUS, TRAINS, TYPES } from './balance.js';
 import { createSim } from './sim.js';
+import { LESSON, STEPS } from './lesson.js';
 
 const $ = i => document.getElementById(i), cv = $('c'), esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]), num = n => `\u2066${n}\u2069`, signed = n => num((n > 0 ? '+' : '') + n);
 let g = cv.getContext('2d'), boom = null, chips = '', railIcon = ''; const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -14,21 +15,21 @@ const JI = { plain: '<path d="M14 4v20M4 14h20"/>', round: '<circle cx="14" cy="
 const svg = p => `<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
 const PI = { pause: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>', one: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5l11 7-11 7z"/></svg>', two: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 5l9 7-9 7zM12 5l9 7-9 7z"/></svg>' };
 
-let S, s, W, H, N, X, Y, key, undo = [], tool = 0, speed = 1, paused = true, cars = [], hold = null, mark = null, draft = null, sayT = 0, connected = false, spawnAcc = 0, paidDays = 0, gain = null, fresh = [], cam = { x: 20, y: 45, u: 24 }, goal = null, OX = 0, OY = 0, CW = 1, CH = 1, M = 1, R = 1, arrows = [], sheetOn = false;
+let S, s, W, H, N, X, Y, key, undo = [], tool = 0, speed = 1, paused = true, cars = [], hold = null, mark = null, draft = null, sayT = 0, connected = false, spawnAcc = 0, paidDays = 0, gain = null, fresh = [], cam = { x: 20, y: 45, u: 24 }, goal = null, stepAt = -1, OX = 0, OY = 0, CW = 1, CH = 1, M = 1, R = 1, arrows = [], sheetOn = false;
 const say = (t, ms = 4500) => { $('say').textContent = t; if (t) $('info').innerHTML = ''; sayT = performance.now() + ms; };
 
 /* ----- התקדמות ושמירה: כל שלב נשמר לבד ----- */
 const KEY = 'road-lab-4', read = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }, write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* אין אחסון */ } };
-const prog = { stars: {}, all: false, cur: REGIONS[0].id, ...read(KEY) };
+const prog = { stars: {}, all: false, cur: LESSON.id, tips: {}, ...read(KEY) }, learning = () => !!S.region.learn;
 const at = () => REGIONS.findIndex(r => r.id === S.region.id), nextStage = () => REGIONS[at() + 1], unlocked = i => i === 0 || prog.all || prog.stars[REGIONS[i].id] > 0 || (prog.stars[REGIONS[i - 1].id] || 0) > 0;
-function save() { if (!s) return; if (s.stars > (prog.stars[S.region.id] || 0)) prog.stars[S.region.id] = s.stars; prog.cur = S.region.id; write(KEY, prog); if (connected) write(`${KEY}:${S.region.id}`, S.pack(s)); }
+function save() { if (!s) return; if (s.stars > (prog.stars[S.region.id] || 0)) prog.stars[S.region.id] = s.stars; prog.cur = S.region.id; write(KEY, prog); if (connected && !learning()) write(`${KEY}:${S.region.id}`, S.pack(s)); }
 function open(id, anew) {
-  if (s && !anew) save(); const region = REGIONS.find(r => r.id === id) || REGIONS[0]; S = createSim(region); ({ W, H, N, X, Y, key } = S);
-  const d = anew ? null : S.unpack(read(`${KEY}:${region.id}`)); s = d || S.fresh(Math.floor(Math.random() * 1e9)); connected = s.roads.length > 0; undo = []; cars = []; fresh = []; hold = mark = draft = goal = gain = down = null; tool = connected ? 0 : 1; paidDays = s.days; paused = true; free(); boom = null;
+  if (s && !anew) save(); const region = id === LESSON.id ? LESSON : REGIONS.find(r => r.id === id) || REGIONS[0]; S = createSim(region); ({ W, H, N, X, Y, key } = S);
+  stepAt = -1; $('teach').textContent = ''; const d = anew || region.learn ? null : S.unpack(read(`${KEY}:${region.id}`)); s = d || S.fresh(Math.floor(Math.random() * 1e9)); connected = s.roads.length > 0; undo = []; cars = []; fresh = []; hold = mark = draft = goal = gain = down = null; tool = connected ? 0 : 1; paidDays = s.days; paused = true; free(); boom = null;
   hide(); $('info').innerHTML = ''; say(''); close(); fit(); if (anew) try { localStorage.removeItem(`${KEY}:${region.id}`); } catch { /* אין אחסון */ } prog.cur = region.id; write(KEY, prog); ui();
   if (s.ask) asked(); else if (connected) say('המשחק נשמר. לחץ על המשולש כדי להמשיך', 5000); else intro();
 }
-function fit() { const l = S.all(s), xs = l.map(t => t.x), ys = l.map(t => t.y), a = Math.min(...xs), b = Math.max(...xs), c = Math.min(...ys), d = Math.max(...ys); cam = { x: (a + b) / 2, y: (c + d) / 2, u: Math.max(minU(), Math.min(26, CW / (b - a + 5), CH / (d - c + 6))) }; clampCam(); }
+function fit() { const l = learning() ? S.PLACES : S.all(s), xs = l.map(t => t.x), ys = l.map(t => t.y), a = Math.min(...xs), b = Math.max(...xs), c = Math.min(...ys), d = Math.max(...ys); cam = { x: (a + b) / 2, y: (c + d) / 2, u: Math.max(minU(), Math.min(26, CW / (b - a + 5), CH / (d - c + 6))) }; clampCam(); }
 
 /* ----- חלונות ----- */
 function sheet(title, html, buttons) {
@@ -46,13 +47,13 @@ function rulesHtml() {
   const r = S.rule, l = []; if (r.noRail) l.push('אין רכבות. נתיב אוטובוסים מגדיל את קיבולת הכביש ב-50%.'); if (r.ferry) l.push('בין האיים עוברים רק במעבורת, שיוצאת ממקום שליד הים. סערה עוצרת את כל המעבורות.'); if (r.floodAll) l.push('שיטפון סוגר כל כביש שחוצה נחל. לחיצה על הכביש מאפשרת לבנות בו גשר נחל.'); if (r.railCap < 1) l.push(`הרכבות צפופות: כל רכבת מכילה ${Math.round(r.railCap * 100)}% מהרגיל. אפשר להוסיף עד ${S.trainsMax} רכבות לקו.`); if (S.GATES.length) l.push('אפשר לעבור בין המדינות רק במעבר גבול פתוח, והוא נסתם.'); if (S.region.borderNote) l.push(`${S.region.borderName}: ${S.region.borderNote}.`); if (r.tunnels) l.push(`רכס הרים חוסם. מנהרה עולה פי ${GROUND.tunnel} ממשבצת רגילה.`); if (r.reserveAnger) l.push('כביש או מסילה שצמודים לשמורה מעלים בכל יום את סיכון הפסילה.');
   l.push(`שביעות רצון מתחת ל-${Math.round(r.satMin * 100)}% או קופה במינוס מעלות את סיכון הפסילה.`); if (r.deadline) l.push(`יש לסיים את השלב עד יום ${r.deadline}. אחר כך הסיכון עולה.`); l.push(`מחיקה מחזירה ${Math.round(r.refund * 100)}%.` + (r.undo < 40 ? ` ביטול: ${r.undo === 1 ? 'רק הפעולה האחרונה' : 'עד ' + r.undo + ' פעולות'}, ומיד אחריה.` : '')); return `<p>${l.map(esc).join('<br>')}</p>`;
 }
-function intro() { const r = S.region; sheet(`שלב ${at() + 1}: ${r.name}`, `<p>${esc(r.trait)}.</p>${goalsHtml()}${rulesHtml()}`, [['להתחיל', () => { close(); say('גרור מיישוב אל יעד. הכביש מסתדר לבד', 1e9); }]]); }
+function intro() { const r = S.region; if (r.learn) { sheet('שלב 0: לימוד', '<p>כשתי דקות בעמק יזרעאל. נסלול יחד את הכבישים הראשונים, ואז נעבור לשלב 1.</p><p>בלי לחץ: כאן אי אפשר להיפסל, ואפשר לדלג בכל רגע.</p>', [['להתחיל', () => { close(); enter(0); }], ['לדלג', leave, true]]); return; } sheet(`שלב ${at() + 1}: ${r.name}`, `<p>${esc(r.trait)}.</p>${goalsHtml()}${rulesHtml()}`, [['להתחיל', () => { close(); say('גרור מיישוב אל יעד. הכביש מסתדר לבד', 1e9); }]]); }
 const lines = l => l.map(t => `<p class="fact">${esc(t)}.</p>`).join('');
 const projectsHtml = () => { const l = (S.region.projects || []).filter(p => s.offers[p.id] === 'yes'); return l.length ? `<h3>פרויקטים לאומיים</h3>${l.map(p => { const i = S.projectInfo(s, p); return `<p class="fact"><b>${esc(p.name)}</b>, ${i.state === 'work' ? `בעבודות, עוד ${i.left} שעות` : 'פעיל'}</p>${lines(i.lines)}`; }).join('')}` : ''; };
 function built(id) { const p = S.region.projects.find(q => q.id === id), i = S.projectInfo(s, p); paused = true; say(''); ui(); sheet(`נפתח: ${p.name}`, `<p>${esc(p.done)}.</p>${lines(i.lines)}<p class="fact">אפשר לחזור לנתונים האלה בלחיצה על שורת היעדים.</p>`, [['להמשיך', run], i.o ? ['להראות על המפה', () => { run(); fly(i.o); }, true] : null]); }
 function goalsSheet() { sheet('יעדי השלב', `${goalsHtml()}${projectsHtml()}<div>סיכון פסילה: ${num(Math.round(s.risk) + '%')}</div><div class="risk"><i style="width:${s.risk}%"></i></div>${rulesHtml()}`, [['לחזור למשחק', close], s.stars ? nextBtn() : null]); }
 function stagesSheet() {
-  sheet('השלבים', `<ul class="stages">${REGIONS.map((r, i) => `<li><button data-id="${r.id}" ${unlocked(i) ? '' : 'disabled'} aria-current="${r === S.region}"><b>${i + 1}. ${esc(r.name)}</b> ${'★'.repeat(prog.stars[r.id] || 0)}<small>${esc(r.trait)}</small></button></li>`).join('')}</ul><label class="row"><input type="checkbox" id="allopen" ${prog.all ? 'checked' : ''}>מצב ניסוי: כל השלבים פתוחים</label>`, [['לחזור למשחק', close], ['להתחיל את השלב מחדש', () => sheet('להתחיל מחדש?', '<p>המפה הנוכחית של השלב תימחק.</p>', [['להתחיל מחדש', () => open(S.region.id, true)], ['לא', stagesSheet, true]]), true]]);
+  sheet('השלבים', `<ul class="stages"><li><button data-id="${LESSON.id}" aria-current="${learning()}"><b>0. ${LESSON.name}</b> ${prog.stars[LESSON.id] ? '✓' : ''}<small>${LESSON.trait}</small></button></li>${REGIONS.map((r, i) => `<li><button data-id="${r.id}" ${unlocked(i) ? '' : 'disabled'} aria-current="${r === S.region}"><b>${i + 1}. ${esc(r.name)}</b> ${'★'.repeat(prog.stars[r.id] || 0)}<small>${esc(r.trait)}</small></button></li>`).join('')}</ul><label class="row"><input type="checkbox" id="allopen" ${prog.all ? 'checked' : ''}>מצב ניסוי: כל השלבים פתוחים</label>`, [['לחזור למשחק', close], ['להתחיל את השלב מחדש', () => sheet('להתחיל מחדש?', '<p>המפה הנוכחית של השלב תימחק.</p>', [['להתחיל מחדש', () => open(S.region.id, true)], ['לא', stagesSheet, true]]), true]]);
   $('allopen').onchange = e => { prog.all = e.target.checked; write(KEY, prog); stagesSheet(); }; $('card').querySelectorAll('[data-id]').forEach(b => b.onclick = () => b.dataset.id === S.region.id ? close() : open(b.dataset.id));
 }
 function asked() { // המשחק עצר ומחכה לתשובה
@@ -62,9 +63,9 @@ function asked() { // המשחק עצר ומחכה לתשובה
   else if (t === 'offer') { const p = S.region.projects.find(q => q.id === s.ask.offer), can = s.cash >= p.cost; sheet(`פרויקט לאומי: ${p.name}`, `<p>${esc(p.text)}</p>${lines(S.projectInfo(s, p).lines)}<p>מחיר: ${p.cost}. בקופה: ${Math.floor(s.cash)}.${can ? '' : ' חסר תקציב.'} סירוב מעלה את סיכון הפסילה ב-5%.</p>`, [can ? [`לאשר (${p.cost})`, () => { S.decide(s, true); save(); run(); const i = S.projectInfo(s, p); if (i.o) fly(i.o); say(`העבודות התחילו: ${p.name}. ייפתח בעוד ${i.left} שעות${i.o ? ', והאזור מסומן בכתום' : ''}`, 7000); }] : null, ['לוותר', () => { S.decide(s, false); save(); run(); }, can]]); }
   else sheet('השלב נפסל', `${sum}<p>${s.cash < 0 ? 'הקופה הייתה במינוס.' : S.late(s) ? 'הזמן לסיום השלב עבר.' : s.sat < S.rule.satMin ? 'שביעות הרצון הייתה נמוכה מדי, לאורך זמן מדי.' : 'סיכון הפסילה הגיע ל-100%.'}</p>`, [['לנסות שוב', () => open(S.region.id, true)], s.stars || prog.all ? nextBtn() : null]);
 }
-$('menu').onclick = () => { stagesSheet(); }; $('goal').onclick = goalsSheet; $('next').onclick = () => { if (nextStage()) sheet(`לעבור ל${nextStage().name}?`, '<p>השלב הזה נשמר, ואפשר לחזור אליו ממסך השלבים.</p>', [['לעבור', toNext], ['להישאר', close, true]]); };
-function ui() { $('pause').innerHTML = PI.pause; $('pause').setAttribute('aria-pressed', paused); $('speed').innerHTML = speed > 1 ? PI.two : PI.one; $('speed').setAttribute('aria-pressed', !paused); document.querySelectorAll('[data-t]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.t === tool)); $('undo').disabled = !undo.length; $('railtool').hidden = !s.rail; if ($('railtool').dataset.boat !== String(!!boats())) { $('railtool').dataset.boat = !!boats(); railIcon ||= $('railtool').innerHTML; $('railtool').innerHTML = boats() ? svg(JI.ferry) : railIcon; $('railtool').setAttribute('aria-label', kind(RAIL)); } $('next').hidden = !(nextStage() && (s.stars || prog.stars[S.region.id])); strip(); }
-function strip() { const l = S.goals(s), q = l.find(a => !a.wait && a.v < a.max) || l.find(a => a.wait) || l[0], done = s.phase === 2; $('goal').innerHTML = `<span>${done ? 'השלב הושלם' : esc(q.t.replace(' שביעות רצון', ' רצון'))}</span><b>${done ? '' : q.wait ? num(q.max) : num(q.v + '/' + q.max)}</b><div class="risk"><i style="width:${s.risk}%"></i></div>`; }
+$('menu').onclick = () => { stagesSheet(); }; $('goal').onclick = () => { if (!learning()) goalsSheet(); }; $('next').onclick = () => { if (learning()) leave(); else if (nextStage()) sheet(`לעבור ל${nextStage().name}?`, '<p>השלב הזה נשמר, ואפשר לחזור אליו ממסך השלבים.</p>', [['לעבור', toNext], ['להישאר', close, true]]); };
+function ui() { $('pause').innerHTML = PI.pause; $('pause').setAttribute('aria-pressed', paused); $('speed').innerHTML = speed > 1 ? PI.two : PI.one; $('speed').setAttribute('aria-pressed', !paused); document.querySelectorAll('[data-t]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.t === tool)); $('undo').disabled = !undo.length; $('railtool').hidden = !s.rail; if ($('railtool').dataset.boat !== String(!!boats())) { $('railtool').dataset.boat = !!boats(); railIcon ||= $('railtool').innerHTML; $('railtool').innerHTML = boats() ? svg(JI.ferry) : railIcon; $('railtool').setAttribute('aria-label', kind(RAIL)); } document.querySelectorAll('[data-t="2"],[data-t="3"]').forEach(b => b.hidden = learning()); $('next').textContent = learning() ? 'לדלג' : 'לשלב הבא'; $('next').hidden = !learning() && !(nextStage() && (s.stars || prog.stars[S.region.id])); strip(); }
+function strip() { if (learning()) { const i = Math.max(0, Math.min(STEPS.length - 1, stepAt)); $('goal').innerHTML = `<span>שלב לימוד</span><b>${num(i + 1 + '/' + STEPS.length)}</b><div class="risk learn"><i style="width:${(i + 1) / STEPS.length * 100}%"></i></div>`; return; } const l = S.goals(s), q = l.find(a => !a.wait && a.v < a.max) || l.find(a => a.wait) || l[0], done = s.phase === 2; $('goal').innerHTML = `<span>${done ? 'השלב הושלם' : esc(q.t.replace(' שביעות רצון', ' רצון'))}</span><b>${done ? '' : q.wait ? num(q.max) : num(q.v + '/' + q.max)}</b><div class="risk"><i style="width:${s.risk}%"></i></div>`; }
 $('pause').onclick = () => { paused = true; ui(); }; $('speed').onclick = () => { if (connected) say(''); if (paused) paused = false; else speed = speed > 1 ? 1 : 2.5; ui(); };
 document.querySelectorAll('[data-t]').forEach(b => { b.onpointerdown = () => choose(b); b.onclick = e => { if (!e.detail) choose(b); }; });
 function choose(b) { const t = +b.dataset.t; tool = tool === t && connected ? 0 : t; hide(); mark = null; $('info').innerHTML = ''; say(tool === 9 ? 'לחץ על מקטע כדי למחוק רק אותו' : tool === RAIL ? `${kind(RAIL)}: ${+S.railPrice(s).toFixed(1)} למשבצת. גרור בין שני מקומות${boats() ? ' שליד הים' : ''}` : tool ? `${ROAD[tool]}: ${KIND[tool].cost} למשבצת` + (tool === 3 ? '. חיבור אליו דורש מחלף' : '') : '', 3500); ui(); }
@@ -136,10 +137,10 @@ cv.onpointerup = cv.onpointercancel = e => {
   if (!w.moved) { tap(p); return; } if (!d) return;
   if (!d.snap || !d.path) { say(d.why || (d.snap ? 'אין מקום לכביש כזה' : tool === RAIL ? 'סיים ביישוב או ביעד' : 'סיים ביישוב, ביעד או על כביש קיים'), 2500); return; }
   if (d.cost > s.cash) { say(`חסר תקציב: צריך ${d.cost}, יש ${Math.floor(s.cash)}`, 3500); return; }
-  const k = tool; tool = 0; act(() => S.build(s, d.path, k)); if (d.note) say(`${d.note}: אין חיבור פנוי, אז הכביש התחבר לכביש קיים`, 5000); if (!connected) { connected = true; paused = false; say(`נוסעים! אפשר לגרור את ${boats() ? 'הקו' : 'הכביש'} עצמו כדי לשנות את צורתו`, 6000); save(); ui(); }
+  const k = tool; tool = 0; act(() => S.build(s, d.path, k)); if (d.note) say(`${d.note}: אין חיבור פנוי, אז הכביש התחבר לכביש קיים`, 5000); if (!connected) { connected = true; paused = false; if (!learning()) say(`נוסעים! אפשר לגרור את ${boats() ? 'הקו' : 'הכביש'} עצמו כדי לשנות את צורתו`, 6000); save(); ui(); }
 };
 function tap(p) {
-  if (tool === 9) { const r = nearSeg(p); if (r) { tool = 0; act(() => S.remove(s, r)); } return; } if (nearPlace(p)) return;
+  if (tool === 9) { const r = nearSeg(p); if (r) { tool = 0; act(() => S.remove(s, r)); } return; } const o = nearPlace(p); if (o && (S.D(o, p) < .75 * M || !nearSeg(p, px(9)))) return; // מקטע קצר ליד יישוב עדיין לחיץ
   const j = nearJunc(p); if (j >= 0) { openJunction(j, p); return; } const r = nearSeg(p); if (r) { openRoad(r, p); return; }
   const q = S.GATES.find(o => S.D(o, p) < px(24)); if (q) { say(q.name + (s.open.includes(q.name) ? ((s.gateV?.[q.name] || 0) > q.cap ? ': פתוח ופקוק' : ': פתוח') : ': סגור כרגע'), 3500); return; }
   const v = s.reserves.map(i => S.RESERVES[i]).find(o => S.inOval(o, p.x, p.y)); say(v ? `${v.name}. שמורה או יער${v.by ? ` (${v.by})` : ''}: אסור לסלול כאן` : '', 4000);
@@ -248,6 +249,7 @@ function draw(now) {
   // לאן רוצים להגיע: רק כשלוחצים על מקום
   if (hold) { g.setLineDash([.4 * R, .4 * R]); for (const t of s.towns) for (const q of t.trips) { const z = s.targets[q.i]; if (!z || q.local || !(hold === t || hold === z.spot)) continue; g.strokeStyle = g.fillStyle = COL[q.use]; g.lineWidth = Math.min(.5, .1 + q.q * .02) * R; g.beginPath(); g.moveTo(t.x, t.y); g.lineTo(z.x, z.y); g.stroke(); const a = Math.atan2(z.y - t.y, z.x - t.x), k = 1.05 * M, hx = z.x - Math.cos(a) * k, hy = z.y - Math.sin(a) * k; g.beginPath(); g.moveTo(hx, hy); g.lineTo(hx - Math.cos(a - .45) * .7 * R, hy - Math.sin(a - .45) * .7 * R); g.lineTo(hx - Math.cos(a + .45) * .7 * R, hy - Math.sin(a + .45) * .7 * R); g.fill(); } g.setLineDash([]); }
   const live = draft && draft.path, ok = live && draft.cost <= s.cash; if (live) { g.strokeStyle = ok ? INK : '#d92d20'; g.globalAlpha = draft.snap ? .9 : .4; g.lineWidth = WIDTH[tool] * R; smooth(draft.path); if (draft.snap) { g.lineWidth = .1 * R; g.beginPath(); g.arc(X(draft.path.at(-1)), Y(draft.path.at(-1)), 1.05 * M, 0, 7); g.stroke(); } g.globalAlpha = 1; }
+  if (learning() && !sheetOn) hand(now);
   // טקסט: שמות יישובים, יעדים ושמורות, בלי חפיפות
   g.setTransform(d, 0, 0, d, 0, 0); g.textAlign = 'center'; g.textBaseline = 'middle'; g.direction = 'rtl';
   if (u > 8) { const used = [], put = (t, x, y, font, col) => { if (x < -60 || y < -20 || x > CW + 60 || y > CH + 20) return; g.font = font; const w = g.measureText(t).width / 2 + 2; if (used.some(q => Math.abs(q.x - x) < q.w + w && Math.abs(q.y - y) < 14)) return; used.push({ x, y, w }); g.lineWidth = 3.5; g.strokeStyle = '#fafafad9'; g.strokeText(t, x, y); g.fillStyle = col; g.fillText(t, x, y); }, F = 'Rubik,system-ui,sans-serif';
@@ -270,10 +272,40 @@ function news() {
     else { fresh.push({ o: n.o, until: performance.now() + 40000 }); if (!n.quiet) say(n.o.use ? `נפתח: ${n.o.name}, ${NAME[n.o.use]}. ${n.o.fact}` : `נפתח: ${n.o.name}. ${/^\d/.test(n.o.year) ? 'הקמה: ' + n.o.year : n.o.year}. ${n.o.fact}`, 8000); }
   }
 }
+/* ----- שלב 0: צעדים, אצבע שמדגימה והדגשת כפתורים ----- */
+const watch = {}; let heldAt = 0;
+function enter(i) { stepAt = i; while (STEPS[stepAt]?.skip?.(S, s)) stepAt++; const q = STEPS[stepAt]; if (!q) { finished(); return; } s.cash = Math.max(s.cash, 60); if (q.rush) s.time = (Math.floor(s.time / DAY) + q.rush.from / 24) * DAY; q.enter?.(S, s); s.news.length = 0; S.assign(s); Object.assign(watch, { at: performance.now(), days: s.days, held: '' }); hide(); say(''); $('info').innerHTML = ''; $('teach').textContent = q.text; ui(); }
+function leave() { prog.stars[LESSON.id] ||= 0; open(REGIONS[0].id); }
+function finished() {
+  prog.stars[LESSON.id] = 1; write(KEY, prog); $('teach').textContent = ''; glow(null); paused = true; ui();
+  sheet('זהו, אפשר לצאת לדרך', '<p>שלושה דברים שיעזרו בהמשך:</p><p class="fact"><b>יעדי השלב</b> כתובים בשורה למעלה. לחיצה עליה מסבירה את הכללים.</p><p class="fact"><b>טעית?</b> החץ העגול למטה מבטל, והמחק מוחק מקטע אחד.</p><p class="fact"><b>קופה במינוס או תושבים כועסים</b> לאורך זמן פוסלים את השלב.</p><p>רכבות, אירועים ופרויקטים יוסברו כשיגיעו.</p>', [[`לשלב 1: ${REGIONS[0].name}`, leave], ['לתרגל שוב', () => open(LESSON.id, true), true]]);
+}
+function glow(e) { document.querySelectorAll('.glow').forEach(b => b !== e && b.classList.remove('glow')); e?.classList.add('glow'); }
+function teach(now) {
+  const q = STEPS[stepAt]; if (!q || sheetOn) return; if (hold) { heldAt ||= now; if (now - heldAt > 700) watch.held = hold.name; } else heldAt = 0;
+  if (q.rush && S.hour(s) > q.rush.to) s.time -= (q.rush.to - q.rush.from) / 24 * DAY; if (s.cash < 25) s.cash = 60;
+  glow(connected && paused ? $('speed') : q.tap || q.glow ? q.glow === 'sat' ? $('sat').parentNode : q.glow ? $(q.glow) : null : tool ? null : document.querySelector('[data-t="1"]'));
+  if (q.tap && tool && !draft) { tool = 0; ui(); } if (!draft && !down && !$('pop').className && now - watch.at > (q.wait || .8) * 1000 && q.done(S, s, watch)) enter(stepAt + 1);
+}
+function hand(now) { // מדגים את הפעולה על המפה, ונעלם ברגע שהשחקן נוגע
+  const q = STEPS[stepAt]; if (!q?.hint || draft || down || $('pop').className || (!q.tap && !tool) || now - watch.at < (q.late || 0) * 1000) return; const h = q.hint(S, s), k = M; if (!h.at && !(h.from && h.to)) return;
+  let p = h.at, press = 1; if (!p) { const t = still ? 1 : now / 2200 % 1, m = Math.max(0, Math.min(1, (t - .15) / .65)), e = m * m * (3 - 2 * m); p = { x: h.from.x + (h.to.x - h.from.x) * e, y: h.from.y + (h.to.y - h.from.y) * e }; g.strokeStyle = '#1668d8'; g.lineWidth = .14 * k; g.setLineDash([.3 * k, .35 * k]); g.beginPath(); g.moveTo(h.from.x, h.from.y); g.lineTo(p.x, p.y); g.stroke(); g.setLineDash([]); } else press = still ? 1 : .5 + .5 * Math.sin(now / 300);
+  g.strokeStyle = '#1668d8'; g.lineWidth = .12 * k; g.globalAlpha = .9; g.beginPath(); g.arc(p.x, p.y, (h.at ? .9 + .35 * press : .55) * k, 0, 7); g.stroke(); g.globalAlpha = 1;
+  g.save(); g.translate(p.x, p.y + (h.at ? .25 * (1 - press) : 0) * k); g.scale(k, k); g.fillStyle = '#fff'; g.strokeStyle = INK; g.lineWidth = .1; g.beginPath(); g.moveTo(-.2, .15); g.arc(0, .1, .2, Math.PI, 0); g.lineTo(.2, .85); g.lineTo(.75, 1); g.quadraticCurveTo(1, 1.08, .95, 1.4); g.lineTo(.8, 2.1); g.lineTo(-.15, 2.1); g.lineTo(-.65, 1.35); g.quadraticCurveTo(-.6, 1.05, -.2, 1.3); g.closePath(); g.fill(); g.stroke(); g.restore();
+}
+/* הסבר חד-פעמי, ברגע שהמצב קורה לראשונה בשלב רגיל */
+let tipT = 0;
+function tips(now) {
+  if (now < tipT || $('say').textContent) return; tipT = now + 1000; const show = (id, t, o) => { prog.tips[id] = 1; write(KEY, prog); say(t, 9000); if (o) fresh.push({ o, until: now + 20000 }); tipT = now + 15000; return true; };
+  if (!prog.tips.junc) for (const [n, j] of s.jl) if (j.t === 'plain' && j.pk > 1.1) return show('junc', 'צומת נסתם. לחיצה עליו מאפשרת להחליף למעגל או לרמזור', { x: X(n), y: Y(n) });
+  if (!prog.tips.keep && s.last && s.last.sum < 0) return show('keep', 'התחזוקה גבוהה מההכנסה. לחיצה על הקופה מראה את הפירוט');
+  if (!prog.tips.sat && s.days > 1 && s.sat < .5) return show('sat', 'שביעות הרצון יורדת. לחיצה ארוכה על יישוב עצוב מראה לאן אין לו דרך טובה');
+}
 let last = performance.now(), uiT = 0, saveT = 0;
 function frame(now) {
   const real = Math.min(.05, (now - last) / 1000); last = now;
-  if (!paused && !sheetOn && !document.hidden) { const dt = real * speed; S.step(s, dt); spawn(dt); drive(dt); news(); if (S.rule.undo < 40 && undo.length && s.time - undo.at(-1).time > 14) { undo = []; ui(); } if (s.days > paidDays) { paidDays = s.days; gain = now + 2500; } if (s.ask) asked(); }
+  if (!paused && !sheetOn && !document.hidden) { const dt = real * speed * (learning() && STEPS[stepAt]?.fast || 1); S.step(s, dt); spawn(dt); drive(dt); news(); if (S.rule.undo < 40 && undo.length && s.time - undo.at(-1).time > 14) { undo = []; ui(); } if (s.days > paidDays) { paidDays = s.days; gain = now + 2500; } if (s.ask) asked(); }
+  if (learning()) teach(now); else if (!paused && !sheetOn) tips(now);
   if (now > sayT && $('say').textContent) $('say').textContent = '';
   if (now > uiT) { uiT = now + 200; $('cash').textContent = gain && now < gain && s.last ? `${Math.floor(s.cash)} (${s.last.sum < 0 ? '' : '+'}${s.last.sum})` : Math.floor(s.cash); $('sat').textContent = Math.round(s.sat * 100) + '%'; $('day').textContent = Math.floor(s.time / DAY) + 1; const b = (s.sat - .5) * 9; $('mouth').setAttribute('d', `M8 ${15 - b * .3}q4 ${b} 8 0`); const h = S.hour(s), a = h / 12 * Math.PI * 2, dark = S.night(h); $('hand').setAttribute('d', `M12 12L${12 + Math.sin(a) * 6.5} ${12 - Math.cos(a) * 6.5}`); $('dial').setAttribute('fill', dark ? INK : '#fff'); $('hand').setAttribute('stroke', dark ? '#fff' : INK); strip(); const html = s.fx.map((f, i) => { const n = fxName(f); return `<button data-i="${i}" style="--c:${FXCOL[f.t]}">${FX[f.t]}${n ? ': ' + esc(n) : ''}, עוד ${Math.max(1, Math.ceil((f.until - s.time) / DAY * 24))} שעות</button>`; }).join(''); if (html !== chips) $('fx').innerHTML = chips = html; }
   if (now > saveT) { saveT = now + 15000; if (connected) save(); }
@@ -281,4 +313,4 @@ function frame(now) {
 }
 addEventListener('pagehide', save); document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
 S = createSim(REGIONS[0]); ({ W, H, N, X, Y, key } = S); size(); open(prog.cur);
-window.lab = { get s() { return s; }, get S() { return S; }, get cars() { return cars; }, open, get cam() { return cam; }, xy: (x, y) => [OX + x * cam.u, OY + y * cam.u] }; requestAnimationFrame(frame);
+window.lab = { get hint() { return STEPS[stepAt]?.hint?.(S, s); }, get s() { return s; }, get S() { return S; }, get cars() { return cars; }, open, get cam() { return cam; }, xy: (x, y) => [OX + x * cam.u, OY + y * cam.u] }; requestAnimationFrame(frame);
