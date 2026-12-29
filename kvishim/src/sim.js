@@ -150,7 +150,7 @@ export function createSim(region) {
   /* ----- סלילה אוטומטית: קצר, מעט פניות, זוויות של 45 מעלות ----- */
   const cost = new Float64Array(N * 9), from9 = new Int32Array(N * 9);
   function route(s, from, to, o = {}) {
-    const goal = to instanceof Set ? to : new Set([to]), one = goal.size === 1 ? [...goal][0] : -1, taken = places(s), used = new Set(), E = new Set(), rail = o.k === RAIL, openGate = new Set(GATES.filter(q => s.open.includes(q.name)).map(q => q.n));
+    const goal = to instanceof Set ? to : new Set([to]), one = goal.size === 1 ? [...goal][0] : -1; if (one >= 0 && one !== from && (SN[one] || s.block[one])) return null; const taken = places(s), used = new Set(), E = new Set(), rail = o.k === RAIL, openGate = new Set(GATES.filter(q => s.open.includes(q.name)).map(q => q.n));
     for (const r of s.roads) if (r !== o.skip) { const same = (r.k === RAIL) === rail; r.path.forEach((n, i) => { if (same) used.add(n); if (i) E.add(key(r.path[i - 1], n)); }); }
     const ban = o.ban || new Set(), free = o.free || new Set(), tx = X(one), ty = Y(one), est = n => { if (one < 0) return 0; const a = Math.abs(X(n) - tx), b = Math.abs(Y(n) - ty); return Math.max(a, b) + .414 * Math.min(a, b); };
     const q0 = from * 9 + (o.dir ?? 8), h = heap(); cost.fill(Infinity); cost[q0] = 0; from9[q0] = -1; h.push([est(from), q0, 0]);

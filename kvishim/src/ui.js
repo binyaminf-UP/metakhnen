@@ -4,7 +4,8 @@ import { FOLK } from './content.js';
 import { DAY, KIND, RAIL, JUNC, GROUND, BUS, TRAINS, TYPES } from './balance.js';
 import { createSim } from './sim.js';
 
-const $ = i => document.getElementById(i), cv = $('c'), g = cv.getContext('2d'), esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]), num = n => `\u2066${n}\u2069`, signed = n => num((n > 0 ? '+' : '') + n);
+const $ = i => document.getElementById(i), cv = $('c'), esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]), num = n => `\u2066${n}\u2069`, signed = n => num((n > 0 ? '+' : '') + n);
+let g = cv.getContext('2d');
 /* צבעים לפי מקרא תשריט: מגורים כתום, מסחר אפור, תעסוקה סגול, מבני ציבור חום, שטח פתוח ירוק */
 const COL = { work: '#7d3cb5', study: '#7a4a21', shop: '#8d9299', fun: '#3c9a47', health: '#b07a4a', tour: '#12a3b4', air: '#2b4c8f' }, HOME = '#f28c1e', INK = '#2b3340';
 const NAME = { work: 'תעסוקה', study: 'לימודים', shop: 'מסחר', fun: 'בילוי', health: 'בריאות', tour: 'תיירות', air: 'שדה תעופה' }, LEVEL = ['', 'כפר', 'עיירה', 'עיר'], ROAD = ['', 'כביש מקומי', 'כביש אזורי', 'כביש מהיר', 'מסילה'];
@@ -101,8 +102,11 @@ const nodes = () => { const l = new Set(); for (const r of s.roads) if (r.k !== 
 function nearSeg(p, r = px(17)) { let b = null, bd = r; for (const q of s.roads) for (let i = 1; i < q.path.length; i++) { const ax = X(q.path[i - 1]), ay = Y(q.path[i - 1]), dx = X(q.path[i]) - ax, dy = Y(q.path[i]) - ay, t = Math.max(0, Math.min(1, ((p.x - ax) * dx + (p.y - ay) * dy) / (dx * dx + dy * dy))), d = Math.hypot(ax + dx * t - p.x, ay + dy * t - p.y); if (d < bd - 1e-6) { bd = d; b = q; } } return b; }
 const anchor = p => { const o = nearPlace(p); if (o) return o.n; if (tool === RAIL) return -1; const j = nearJunc(p); return j >= 0 ? j : nearIn(nodes(), p, px(19)); };
 const pts = new Map(); let pinch = null, down = null;
+// חיפוש מסלול ארוך יכול להימשך יותר מפריים: לא מתחילים חדש לפני שעבר זמן דומה, וזוכרים רק את האחרון
+let todo = null, planAt = 0; const planNow = () => { const f = todo, t = performance.now(); todo = null; if (f && (draft || down)) f(); planAt = performance.now() * 2 - t; };
+const plan = f => { todo = f; if (performance.now() >= planAt) planNow(); };
 cv.onpointerdown = e => {
-  try { cv.setPointerCapture(e.pointerId); } catch { /* מגע מדומה */ } const p = pos(e); pts.set(e.pointerId, p); goal = null; hide(); $('info').innerHTML = '';
+  try { cv.setPointerCapture(e.pointerId); } catch { /* מגע מדומה */ } const p = pos(e); pts.set(e.pointerId, p); goal = todo = null; hide(); $('info').innerHTML = '';
   if (pts.size === 2) { draft = down = hold = null; const [a, b] = [...pts.values()], mx = (a.sx + b.sx) / 2, my = (a.sy + b.sy) / 2; pinch = { d: Math.hypot(a.sx - b.sx, a.sy - b.sy), u: cam.u, wx: (mx - OX) / cam.u, wy: (my - OY) / cam.u }; return; } if (pts.size > 2) return;
   down = { p, moved: false, x: cam.x, y: cam.y }; const f = arrows.find(a => Math.hypot(a.x - p.sx, a.y - p.sy) < 28); if (f) { down.fly = f.o; return; }
   if (tool > 0 && tool < 9) { const n = anchor(p); if (n >= 0) draft = { from: n, to: -1, path: null, p, trace: [p] }; return; } if (tool) return;
@@ -112,13 +116,14 @@ cv.onpointermove = e => {
   if (!pts.has(e.pointerId)) return; const p = pos(e); pts.set(e.pointerId, p);
   if (pinch && pts.size >= 2) { const [a, b] = [...pts.values()], mx = (a.sx + b.sx) / 2, my = (a.sy + b.sy) / 2; cam.u = Math.max(minU(), Math.min(48, pinch.u * Math.hypot(a.sx - b.sx, a.sy - b.sy) / pinch.d)); cam.x = pinch.wx - (mx - CW / 2) / cam.u; cam.y = pinch.wy - (my - CH / 2) / cam.u; clampCam(); view(); return; }
   if (!down || down.fly) return; if (Math.hypot(p.sx - down.p.sx, p.sy - down.p.sy) > 9) down.moved = true; if (!down.moved) return; hold = null; const gx = Math.max(0, Math.min(W - 1, Math.round(p.x))), gy = Math.max(0, Math.min(H - 1, Math.round(p.y)));
-  if (down.road) { const via = S.id(gx, gy); down.p1 = p; if (via !== down.via) { down.via = via; const q = S.reshaped(s, down.road, via); if (q) down.shape = q; } return; }
+  if (down.road) { const via = S.id(gx, gy); down.p1 = p; if (via !== down.via) { down.via = via; plan(() => { const q = S.reshaped(s, down.road, via); if (q) down.shape = q; }); } return; }
   if (!draft) { cam.x = down.x - (p.sx - down.p.sx) / cam.u; cam.y = down.y - (p.sy - down.p.sy) / cam.u; clampCam(); view(); return; }
   const l = draft.trace.at(-1), steps = Math.ceil(Math.hypot(p.x - l.x, p.y - l.y) / .5); for (let i = 1; i <= steps; i++) draft.trace.push({ x: l.x + (p.x - l.x) * i / steps, y: l.y + (p.y - l.y) * i / steps });
   draft.p = p; const a = anchor(p), snapped = a >= 0 && a !== draft.from, to = snapped ? a : S.id(gx, gy);
-  if (to !== draft.to) { draft.to = to; const q = to === draft.from ? {} : tool === RAIL && !snapped ? { path: S.route(s, draft.from, to, { k: RAIL }) } : S.planRoad(s, draft.from, to, tool, draft.trace); draft.path = q.path || null; draft.why = q.why; draft.note = q.note; draft.cost = draft.path ? S.quote(s, draft.path, tool) : 0; } draft.snap = snapped;
+  if (to !== draft.to) { draft.to = to; plan(() => { const q = to === draft.from ? {} : tool === RAIL && !snapped ? { path: S.route(s, draft.from, to, { k: RAIL }) } : S.planRoad(s, draft.from, to, tool, draft.trace); draft.path = q.path || null; draft.why = q.why; draft.note = q.note; draft.cost = draft.path ? S.quote(s, draft.path, tool) : 0; draft.snap = snapped; }); } else if (!todo) draft.snap = snapped;
 };
 cv.onpointerup = cv.onpointercancel = e => {
+  if (todo) planNow();
   const p = pos(e); pts.delete(e.pointerId); hold = null; if (pinch) { if (!pts.size) pinch = null; return; } if (!down) return; const d = draft, w = down; draft = down = null; if (e.type === 'pointercancel') return;
   if (w.fly) { goal = { x: w.fly.x, y: w.fly.y, u: Math.max(20, Math.min(26, cam.u)) }; return; }
   if (w.road && w.moved) { const r = s.roads.find(q => q.id === w.road.id); if (!r || !w.shape || w.shape.path.join() === r.path.join()) say('אי אפשר להעביר את הכביש כאן', 1800); else act(() => S.reshape(s, r, w.shape)); return; }
@@ -175,9 +180,8 @@ function icon(t, x, y, k) {
 const disc = (x, y, r, c) => { g.fillStyle = c; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); }, spot = (t, x, y, r) => { disc(x, y, r, COL[t]); icon(t, x, y, r * 1.2); };
 function marker(t) { const l = S.level(t); g.save(); g.translate(t.x, t.y); g.scale(M, M); disc(0, 0, .58 + l * .08, '#fff'); g.strokeStyle = HOME; g.lineWidth = .13; g.beginPath(); g.arc(0, 0, .56 + l * .08, 0, 7); g.stroke(); g.fillStyle = '#d97200'; const hs = (x, y, k) => { g.beginPath(); g.moveTo(x - .24 * k, y); g.lineTo(x, y - .24 * k); g.lineTo(x + .24 * k, y); g.lineTo(x + .17 * k, y); g.lineTo(x + .17 * k, y + .24 * k); g.lineTo(x - .17 * k, y + .24 * k); g.lineTo(x - .17 * k, y); g.fill(); }; if (l === 1) hs(0, 0, 1.2); else if (l === 2) { hs(-.22, .05, .95); hs(.24, .05, .95); } else { g.fillRect(-.4, -.1, .22, .42); g.fillRect(-.11, -.42, .24, .74); g.fillRect(.2, -.22, .22, .54); } if (l > 1) spot('shop', -.95, .55, .32); if (l > 2) spot('work', .95, .55, .32); face(.72, -.7, t.sat); g.restore(); }
 function face(x, y, v) { g.fillStyle = v > .6 ? '#fff' : v > .35 ? '#ffd35c' : '#ff9a90'; g.strokeStyle = INK; g.lineWidth = .055; g.beginPath(); g.arc(x, y, .32, 0, 7); g.fill(); g.stroke(); const m = (v - .5) * .3; g.beginPath(); g.moveTo(x - .13, y + .1 - m * .3); g.quadraticCurveTo(x, y + .1 + m, x + .13, y + .1 - m * .3); g.moveTo(x - .1, y - .09); g.lineTo(x - .1, y - .05); g.moveTo(x + .1, y - .09); g.lineTo(x + .1, y - .05); g.stroke(); }
-function draw(now) {
-  if (goal) { for (const k of ['x', 'y', 'u']) cam[k] += (goal[k] - cam[k]) * .1; clampCam(); if (Math.hypot(goal.x - cam.x, goal.y - cam.y) < .1 && Math.abs(goal.u - cam.u) < .2) goal = null; }
-  view(); const u = cam.u, d = cv.width / CW, x0 = -OX / u, y0 = -OY / u, x1 = x0 + CW / u, y1 = y0 + CH / u, see = (x, y, m = 2) => x > x0 - m && x < x1 + m && y > y0 - m && y < y1 + m, SEA = '#d3e8f3'; M = Math.max(1, 14 / u); R = Math.max(1, 12 / u);
+const ground = document.createElement('canvas'); let groundSig = [];
+function terrain(d, u, x0, y0, x1, y1, see, SEA, lay) {
   g.setTransform(d, 0, 0, d, 0, 0); g.fillStyle = S.LANDS.length ? SEA : '#fafafa'; g.fillRect(0, 0, CW, CH); g.setTransform(d * u, 0, 0, d * u, d * OX, d * OY); g.lineCap = g.lineJoin = 'round';
   g.fillStyle = '#fafafa'; for (const l of S.LANDS) { poly(l); g.fill(); }
   for (const h of S.HILLS) { g.fillStyle = '#efeae0'; g.beginPath(); g.ellipse(h.x, h.y, h.rx, h.ry, h.r, 0, 7); g.fill(); }
@@ -185,10 +189,18 @@ function draw(now) {
   g.strokeStyle = '#cfc4b0'; g.lineWidth = .1; g.fillStyle = '#ddd2bd'; const tent = (x, y, k) => { g.beginPath(); g.moveTo(x - .5 * k, y + .34 * k); g.lineTo(x, y - .46 * k); g.lineTo(x + .5 * k, y + .34 * k); g.closePath(); g.fill(); g.stroke(); }; for (let n = 0; n < N; n++) if (S.PK[n] && see(X(n), Y(n))) tent(X(n), Y(n), 1);
   g.fillStyle = '#c3b496'; g.strokeStyle = '#a8977a'; for (let n = 0; n < N; n++) if (S.TN[n] && (X(n) + Y(n)) % 2 === 0 && see(X(n), Y(n))) tent(X(n), Y(n), 1.15);
   g.fillStyle = SEA; for (const l of [...S.SEAS, ...S.LAKES]) { poly(l); g.fill(); } g.strokeStyle = '#b5d8ea'; g.lineWidth = .3 * R; S.RIVERS.forEach(curve);
-  if (u > 11) { const a = tool && tool < 9 ? 2.4 : 1; for (const five of [0, 1]) { g.strokeStyle = `rgba(43,51,64,${(five ? .075 : .035) * a})`; g.lineWidth = 1 / u; g.beginPath(); for (let x = Math.max(0, Math.ceil(x0)); x <= Math.min(W - 1, x1); x++) if ((x % 5 === 0) == five) { g.moveTo(x, Math.max(0, y0)); g.lineTo(x, Math.min(H - 1, y1)); } for (let y = Math.max(0, Math.ceil(y0)); y <= Math.min(H - 1, y1); y++) if ((y % 5 === 0) == five) { g.moveTo(Math.max(0, x0), y); g.lineTo(Math.min(W - 1, x1), y); } g.stroke(); } }
+  if (u > 11) { const a = lay ? 2.4 : 1; for (const five of [0, 1]) { g.strokeStyle = `rgba(43,51,64,${(five ? .075 : .035) * a})`; g.lineWidth = 1 / u; g.beginPath(); for (let x = Math.max(0, Math.ceil(x0)); x <= Math.min(W - 1, x1); x++) if ((x % 5 === 0) == five) { g.moveTo(x, Math.max(0, y0)); g.lineTo(x, Math.min(H - 1, y1)); } for (let y = Math.max(0, Math.ceil(y0)); y <= Math.min(H - 1, y1); y++) if ((y % 5 === 0) == five) { g.moveTo(Math.max(0, x0), y); g.lineTo(Math.min(W - 1, x1), y); } g.stroke(); } }
   // שמורות: בדיוק המשבצות שאסור לסלול בהן
   for (let n = 0; n < N; n++) if (s.block[n] && see(X(n), Y(n))) disc(X(n), Y(n), .74, '#cfe8c9'); for (let n = 0; n < N; n++) if (s.block[n] && see(X(n), Y(n))) { const x = X(n), y = Y(n), k = (n * 7 % 5) / 12; disc(x - .2 + k, y - .12, .26, '#86c086'); disc(x + .22, y + .2 - k, .2, '#9ccf9a'); }
   if (S.BORDER.length) { g.strokeStyle = '#a03a5b'; g.lineWidth = .13 * R; g.setLineDash([.6 * R, .3 * R, .1 * R, .3 * R]); g.beginPath(); S.BORDER.forEach((q, i) => i ? g.lineTo(...q) : g.moveTo(...q)); g.stroke(); g.setLineDash([]); }
+}
+function draw(now) {
+  if (goal) { for (const k of ['x', 'y', 'u']) cam[k] += (goal[k] - cam[k]) * .1; clampCam(); if (Math.hypot(goal.x - cam.x, goal.y - cam.y) < .1 && Math.abs(goal.u - cam.u) < .2) goal = null; }
+  view(); const u = cam.u, d = cv.width / CW, x0 = -OX / u, y0 = -OY / u, x1 = x0 + CW / u, y1 = y0 + CH / u, see = (x, y, m = 2) => x > x0 - m && x < x1 + m && y > y0 - m && y < y1 + m, SEA = '#d3e8f3'; M = Math.max(1, 14 / u); R = Math.max(1, 12 / u);
+  // הרקע הקבוע מצויר פעם אחת, ומועתק עד שהמצלמה, השמורות או כלי הסלילה משתנים
+  const lay = u > 11 && tool > 0 && tool < 9, sig = [S, s.block, cam.x, cam.y, u, cv.width, cv.height, lay];
+  if (sig.some((q, i) => q !== groundSig[i])) { groundSig = sig; if (ground.width !== cv.width || ground.height !== cv.height) { ground.width = cv.width; ground.height = cv.height; } const main = g; g = ground.getContext('2d'); terrain(d, u, x0, y0, x1, y1, see, SEA, lay); g = main; }
+  g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(ground, 0, 0); g.setTransform(d * u, 0, 0, d * u, d * OX, d * OY); g.lineCap = g.lineJoin = 'round';
   for (const t of s.towns) disc(t.x, t.y, S.radius(t), '#fbdcb8');
   const moving = down && down.shape ? down.road : null; if (mark && s.roads.some(r => r.id === mark.id)) { g.strokeStyle = '#ffd35c'; g.lineWidth = width(mark) + .34 * R; smooth(mark.path); }
   for (const rail of [false, true]) for (const r of s.roads) if ((r.k === RAIL) === rail) { if (moving && r.id === moving.id) g.globalAlpha = .25; drawRoad(r); g.globalAlpha = 1; }
@@ -224,8 +236,8 @@ function frame(now) {
   if (!paused && !sheetOn && !document.hidden) { const dt = real * speed; S.step(s, dt); spawn(dt); drive(dt); news(); if (S.rule.undo < 40 && undo.length && s.time - undo.at(-1).time > 14) { undo = []; ui(); } if (s.days > paidDays) { paidDays = s.days; gain = now + 2500; } if (s.ask) asked(); }
   if (now > sayT && $('say').textContent) $('say').textContent = '';
   if (now > uiT) { uiT = now + 200; $('cash').textContent = gain && now < gain && s.last ? `${Math.floor(s.cash)} (${s.last.sum < 0 ? '' : '+'}${s.last.sum})` : Math.floor(s.cash); $('sat').textContent = Math.round(s.sat * 100) + '%'; $('day').textContent = Math.floor(s.time / DAY) + 1; const b = (s.sat - .5) * 9; $('mouth').setAttribute('d', `M8 ${15 - b * .3}q4 ${b} 8 0`); const h = S.hour(s), a = h / 12 * Math.PI * 2, dark = S.night(h); $('hand').setAttribute('d', `M12 12L${12 + Math.sin(a) * 6.5} ${12 - Math.cos(a) * 6.5}`); $('dial').setAttribute('fill', dark ? INK : '#fff'); $('hand').setAttribute('stroke', dark ? '#fff' : INK); strip(); $('fx').innerHTML = s.fx.map(f => `<span>${FX[f.t]}${f.name ? ': ' + esc(f.name) : ''}, עוד ${Math.max(1, Math.ceil((f.until - s.time) / DAY * 24))} שעות</span>`).join(''); }
-  if (now > saveT) { saveT = now + 5000; if (connected) save(); }
-  draw(now); requestAnimationFrame(frame);
+  if (now > saveT) { saveT = now + 15000; if (connected) save(); }
+  if (todo && performance.now() >= planAt) planNow(); draw(now); requestAnimationFrame(frame);
 }
 addEventListener('pagehide', save); document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
 S = createSim(REGIONS[0]); ({ W, H, N, X, Y, key } = S); size(); open(prog.cur);
